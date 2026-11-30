@@ -1,0 +1,628 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="theme-color" content="#2B1140" />
+<title>साथी: design bench</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anek+Devanagari:wdth,wght@75..125,100..800&family=Anek+Gujarati:wdth,wght@75..125,100..800&family=Anek+Gurmukhi:wdth,wght@75..125,100..800&family=Anek+Latin:wdth,wght@75..125,100..800&family=Anek+Tamil:wdth,wght@75..125,100..800&family=Anek+Telugu:wdth,wght@75..125,100..800&display=swap" />
+<link rel="stylesheet" href="/src/styles.css" />
+<style>
+  /* Bench only. Each .frame is a container, so the app inside lays out for the frame's width, not the window's. */
+  html, body { height: auto; }
+  body { container-type: normal; background: #1c0b2b; }
+  .bench { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 40px 32px; padding: 32px; }
+  .frame { container-type: inline-size; width: 390px; flex: none; margin: 0; }
+  .frame > figcaption { font: 600 14px/1.4 'Anek Latin', system-ui, sans-serif; color: #F6A609; padding: 0 0 8px; }
+  .frame .app { height: 844px; }
+  .frame--tall .app { height: auto; }
+  .frame--tall .thread { overflow: visible; }
+  .frame--laptop { width: 1280px; }
+  .frame--laptop .app { height: 800px; }
+  .frame--free { container-type: normal; width: 100%; }
+  .kolam-row { display: flex; flex-wrap: wrap; align-items: center; gap: 28px; padding: 28px; }
+  .kolam-row > div { display: grid; place-items: center; gap: 10px; font: 600 13px 'Anek Latin', sans-serif; }
+  .on-paper { background: var(--ground); color: var(--rani); --kolam-dot: var(--jamun); }
+  .on-rani { background: var(--rani); color: #fff; --kolam-dot: var(--genda); }
+  .on-jamun { background: var(--jamun); color: var(--genda); --kolam-dot: var(--slip); }
+  .on-rani > div, .on-jamun > div { color: inherit; }
+  .posters { display: flex; flex-wrap: wrap; gap: 24px; }
+  .posters img { width: 432px; height: 540px; display: block; background: #3a1a52; }
+  @media (max-width: 480px) {
+    .bench { padding: 0; gap: 32px; }
+    .frame { width: 100vw; }
+    .frame > figcaption { padding: 8px 12px; }
+    .frame--laptop { display: none; }
+    .posters img { width: 100vw; height: 125vw; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ============ shared pieces ============ -->
+
+<template id="t-topbar">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" data-kolam="20"></span>
+      <span class="wordmark">साथी</span>
+    </div>
+    <div class="topbar-actions">
+      <button class="pill lang-pill">हिंदी</button>
+      <button class="icon-btn" aria-pressed="true" aria-label="आवाज़ चालू है"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg></button>
+      <button class="icon-btn book-btn" aria-label="बही खोलें"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 21a2 2 0 0 0 2 2h13v-4"/><path d="M9 8h6"/></svg></button>
+      <button class="icon-btn" aria-label="मेन्यू"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </div>
+  </header>
+</template>
+
+<template id="t-composer">
+  <form class="composer" onsubmit="return false">
+    <textarea class="field" rows="1" placeholder="बोलिए या लिखिए"></textarea>
+    <button class="send" aria-label="भेजें" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></button>
+    <button class="mic" type="button" aria-label="बोलिए"><span class="mic-mark" data-kolam="30"></span></button>
+  </form>
+</template>
+
+<template id="t-live-closed">
+  <div class="live" data-open="false">
+    <div class="live-mark"></div>
+    <p class="live-label">सुन रही हूँ</p>
+    <p class="live-text"></p>
+    <button class="live-stop">रुकें</button>
+  </div>
+</template>
+
+<template id="t-today">
+  <div class="slip slip--today">
+    <header class="slip-hd"><h3>आज</h3><span class="slip-meta">सोमवार, 30 नवंबर</span></header>
+    <dl class="rows">
+      <div class="row"><dt>रीना, 10 जार अचार</dt><dd><span class="tag tag--due">₹200 बाकी</span></dd></div>
+      <div class="row"><dt>शर्मा आंटी, 4 जार</dt><dd><span class="tag tag--ok">पैसे मिल गए</span></dd></div>
+    </dl>
+    <h4 class="slip-sub">आगे</h4>
+    <dl class="rows">
+      <div class="row"><dt>3 दिसंबर: मीना, 6 जार</dt><dd><span class="tag tag--due">₹240 बाकी</span></dd></div>
+      <div class="row"><dt>6 दिसंबर: पूजा, 12 जार</dt><dd><span class="tag tag--due">₹160 बाकी</span></dd></div>
+    </dl>
+  </div>
+</template>
+
+<template id="t-stats">
+  <div class="stats">
+    <div class="stat stat--in"><span class="stat-label">इस महीने आए</span><span class="stat-value">₹3,200</span></div>
+    <div class="stat stat--out"><span class="stat-label">खर्च हुए</span><span class="stat-value">₹1,450</span></div>
+    <div class="stat stat--due"><span class="stat-label">लेने बाकी</span><span class="stat-value">₹600</span></div>
+  </div>
+</template>
+
+<template id="t-price-turn">
+  <article class="turn">
+    <p class="me" data-via="voice">आम 400, तेल 180, मसाले 220, जार 400 के। 40 जार बने, 6 घंटे लगे।</p>
+    <div class="stamp">दाम निकाला</div>
+    <div class="slip slip--price">
+      <header class="slip-hd"><h3>आम का अचार</h3><span class="slip-meta">40 जार</span></header>
+      <dl class="rows">
+        <div class="row"><dt>आम</dt><dd>₹400</dd></div>
+        <div class="row"><dt>तेल</dt><dd>₹180</dd></div>
+        <div class="row"><dt>मसाले</dt><dd>₹220</dd></div>
+        <div class="row"><dt>जार और ढक्कन</dt><dd>₹400</dd></div>
+        <div class="row row--total"><dt>एक जार की लागत</dt><dd>₹30</dd></div>
+      </dl>
+      <div class="figure">
+        <span class="figure-label">बेचने का दाम</span>
+        <span class="sticker">₹40</span>
+        <ul class="figure-notes"><li>हर जार पर ₹10 बचत</li><li>घंटे की कमाई ₹67</li></ul>
+      </div>
+      <footer class="slip-ft">
+        <button class="btn btn--primary">पोस्टर बनाओ</button>
+        <button class="btn btn--ghost">दाम बदलो</button>
+        <button class="undo">वापस लें</button>
+      </footer>
+    </div>
+    <p class="say">एक जार ₹30 का पड़ा। ₹40 में बेचिए, हर जार पर ₹10 बचेंगे।</p>
+  </article>
+</template>
+
+<template id="t-catalog">
+  <div class="slip slip--catalog">
+    <header class="slip-hd"><h3>दाम की सूची</h3><span class="slip-meta">4 चीज़ें</span></header>
+    <dl class="rows">
+      <div class="row" data-flash="true"><dt>आम का अचार, जार</dt><dd>₹40</dd></div>
+      <div class="row"><dt>नींबू का अचार, जार</dt><dd>₹35</dd></div>
+      <div class="row"><dt>मिर्च का अचार, जार</dt><dd>₹45</dd></div>
+      <div class="row"><dt>आँवले का मुरब्बा, डिब्बा</dt><dd>₹120</dd></div>
+    </dl>
+  </div>
+</template>
+
+<template id="t-customers">
+  <div class="slip slip--customers">
+    <header class="slip-hd"><h3>ग्राहक</h3><span class="slip-meta">4 लोग</span></header>
+    <dl class="rows">
+      <div class="row"><dt>रीना, 3 ऑर्डर</dt><dd><span class="tag tag--due">₹200 बाकी</span></dd></div>
+      <div class="row"><dt>मीना, 1 ऑर्डर</dt><dd><span class="tag tag--due">₹240 बाकी</span></dd></div>
+      <div class="row"><dt>पूजा, 2 ऑर्डर</dt><dd><span class="tag tag--due">₹160 बाकी</span></dd></div>
+      <div class="row"><dt>शर्मा आंटी, 5 ऑर्डर</dt><dd><span class="tag tag--ok">हिसाब बराबर</span></dd></div>
+    </dl>
+  </div>
+</template>
+
+<template id="t-chips-home">
+  <div class="chips">
+    <button class="chip" style="--i:0">दाम निकालो</button>
+    <button class="chip" style="--i:1">ऑर्डर लिखो</button>
+    <button class="chip" style="--i:2">इस महीने का हिसाब</button>
+    <button class="chip" style="--i:3">पोस्टर बनाओ</button>
+  </div>
+</template>
+
+<!-- ============ the bench ============ -->
+
+<div class="bench">
+
+  <!-- 1. first run -->
+  <figure class="frame" id="f-first">
+    <figcaption>First run</figcaption>
+    <div class="app" data-lang="hi" data-mode="idle" data-brain="demo">
+      <div data-use="t-topbar"></div>
+      <p class="notice">डेमो चल रहा है। असली जवाब के लिए API key जोड़िए।</p>
+      <main class="stage"><section class="thread">
+        <div class="hello">
+          <div class="hello-mark" data-kolam="120"></div>
+          <h1 class="hello-line">नमस्ते। अपना नाम, शहर और काम बताइए।</h1>
+          <p class="hello-example">“मैं सुनीता, करनाल से। आम का अचार बनाती हूँ।”</p>
+        </div>
+      </section></main>
+      <footer class="dock">
+        <div class="chips"><button class="chip" style="--i:0">सुनीता की दुकान देखें</button></div>
+        <div data-use="t-composer"></div>
+        <div data-use="t-live-closed"></div>
+      </footer>
+      <div class="sheet" data-open="false"><div class="sheet-body"></div></div>
+      <div class="scrim" data-open="false"></div>
+    </div>
+  </figure>
+
+  <!-- 2. home -->
+  <figure class="frame" id="f-home">
+    <figcaption>Home</figcaption>
+    <div class="app" data-lang="hi" data-mode="idle" data-brain="claude">
+      <div data-use="t-topbar"></div>
+      <main class="stage"><section class="thread">
+        <div class="home">
+          <h1 class="greeting">नमस्ते सुनीता जी।</h1>
+          <div data-use="t-today"></div>
+          <div data-use="t-stats"></div>
+        </div>
+      </section></main>
+      <footer class="dock">
+        <div data-use="t-chips-home"></div>
+        <div data-use="t-composer"></div>
+        <div data-use="t-live-closed"></div>
+      </footer>
+      <div class="sheet" data-open="false"><div class="sheet-body"></div></div>
+      <div class="scrim" data-open="false"></div>
+    </div>
+  </figure>
+
+  <!-- 3. listening -->
+  <figure class="frame" id="f-listen">
+    <figcaption>Listening band open</figcaption>
+    <div class="app" data-lang="hi" data-mode="listening" data-brain="claude">
+      <div data-use="t-topbar"></div>
+      <main class="stage"><section class="thread">
+        <div class="home">
+          <h1 class="greeting">नमस्ते सुनीता जी।</h1>
+          <div data-use="t-today"></div>
+          <div data-use="t-stats"></div>
+        </div>
+      </section></main>
+      <footer class="dock">
+        <div data-use="t-chips-home"></div>
+        <div data-use="t-composer"></div>
+        <div class="live" data-open="true">
+          <div class="live-mark" data-kolam="128" data-state="listening"></div>
+          <p class="live-label">सुन रही हूँ</p>
+          <p class="live-text">आम 400, तेल 180, मसाले 220…</p>
+          <div class="countdown"><i style="--p:0.62"></i></div>
+          <button class="live-stop">रुकें</button>
+        </div>
+      </footer>
+      <div class="sheet" data-open="false"><div class="sheet-body"></div></div>
+      <div class="scrim" data-open="false"></div>
+    </div>
+  </figure>
+
+  <!-- 4. turns: price, order, payment, thinking -->
+  <figure class="frame frame--tall" id="f-turns">
+    <figcaption>Turns: price, order, payment, doing</figcaption>
+    <div class="app" data-lang="hi" data-mode="thinking" data-brain="claude">
+      <div data-use="t-topbar"></div>
+      <main class="stage"><section class="thread">
+        <div data-use="t-price-turn"></div>
+
+        <article class="turn">
+          <p class="me" data-via="voice">रीना को 10 जार शुक्रवार तक देने हैं। 200 एडवांस मिल गया।</p>
+          <div class="stamp">ऑर्डर लिखा</div>
+          <div class="slip slip--order">
+            <header class="slip-hd"><h3>रीना</h3><span class="slip-meta">ऑर्डर 7</span></header>
+            <dl class="rows">
+              <div class="row"><dt>आम का अचार, 10 जार</dt><dd>₹400</dd></div>
+              <div class="row"><dt>कब देना है</dt><dd>शुक्रवार, 4 दिसंबर</dd></div>
+              <div class="row row--ok"><dt>एडवांस मिला</dt><dd>₹200</dd></div>
+              <div class="row row--due"><dt>बाकी</dt><dd>₹200</dd></div>
+            </dl>
+            <footer class="slip-ft">
+              <button class="btn btn--wa">व्हाट्सऐप पर भेजें</button>
+              <button class="undo">वापस लें</button>
+            </footer>
+          </div>
+          <p class="say">रीना का ऑर्डर लिख लिया। शुक्रवार को ₹200 लेने हैं।</p>
+        </article>
+
+        <article class="turn">
+          <p class="me" data-via="typed">रीना ने 200 दे दिए</p>
+          <div class="stamp">पैसे लिखे</div>
+          <div class="slip slip--payment">
+            <header class="slip-hd"><h3>रीना</h3><span class="slip-meta">आज</span></header>
+            <dl class="rows">
+              <div class="row row--ok"><dt>मिले</dt><dd>₹200</dd></div>
+              <div class="row"><dt>अब बाकी</dt><dd><span class="tag tag--ok">हिसाब बराबर</span></dd></div>
+            </dl>
+            <footer class="slip-ft">
+              <button class="btn btn--wa">रसीद भेजें</button>
+              <button class="undo">वापस लें</button>
+            </footer>
+          </div>
+          <p class="say">₹200 लिख लिए। रीना का हिसाब बराबर हो गया।</p>
+        </article>
+
+        <article class="turn">
+          <p class="me" data-via="chip">इस महीने का हिसाब</p>
+          <p class="doing"><span class="dots"><i></i><i></i><i></i></span><span>हिसाब देख रही हूँ</span></p>
+        </article>
+      </section></main>
+      <footer class="dock">
+        <div class="chips">
+          <button class="chip" style="--i:0">दाम बढ़ाओ</button>
+          <button class="chip" style="--i:1">रीना को याद दिलाओ</button>
+          <button class="chip" style="--i:2">पोस्टर बनाओ</button>
+        </div>
+        <div data-use="t-composer"></div>
+        <div data-use="t-live-closed"></div>
+      </footer>
+    </div>
+  </figure>
+
+  <!-- 5. the other slips -->
+  <figure class="frame frame--tall" id="f-slips">
+    <figcaption>Slips: ledger, service price, poster, message, links, help</figcaption>
+    <div class="app" data-lang="hi" data-mode="idle" data-brain="claude">
+      <div data-use="t-topbar"></div>
+      <main class="stage"><section class="thread">
+
+        <article class="turn">
+          <div class="stamp">हिसाब दिखाया</div>
+          <div class="slip slip--ledger">
+            <header class="slip-hd"><h3>नवंबर का हिसाब</h3><span class="slip-meta">9 लेन-देन</span></header>
+            <dl class="rows">
+              <div class="row row--ok"><dt>आए</dt><dd>₹3,200</dd></div>
+              <div class="row"><dt>खर्च हुए</dt><dd>₹1,450</dd></div>
+              <div class="row row--total"><dt>बचे</dt><dd>₹1,750</dd></div>
+              <div class="row row--due"><dt>लेने बाकी</dt><dd>₹600</dd></div>
+            </dl>
+            <h4 class="slip-sub">लेन-देन</h4>
+            <dl class="rows">
+              <div class="row row--ok"><dt>30 नवंबर, रीना से</dt><dd>+ ₹200</dd></div>
+              <div class="row"><dt>28 नवंबर, जार और ढक्कन</dt><dd>− ₹400</dd></div>
+              <div class="row row--ok"><dt>27 नवंबर, शर्मा आंटी से</dt><dd>+ ₹160</dd></div>
+              <div class="row"><dt>25 नवंबर, आम और मसाले</dt><dd>− ₹620</dd></div>
+            </dl>
+          </div>
+          <p class="say">नवंबर में ₹1,750 बचे। ₹600 अभी लेने हैं।</p>
+        </article>
+
+        <article class="turn">
+          <div class="stamp">दाम निकाला</div>
+          <div class="slip slip--service">
+            <header class="slip-hd"><h3>दुल्हन की मेहंदी</h3><span class="slip-meta">भारी काम, 4 घंटे</span></header>
+            <dl class="rows">
+              <div class="row"><dt>मेहंदी के कोन</dt><dd>₹150</dd></div>
+              <div class="row"><dt>आना-जाना</dt><dd>₹100</dd></div>
+              <div class="row"><dt>आपका समय, ₹250 घंटा</dt><dd>₹1,000</dd></div>
+              <div class="row row--total"><dt>कुल लागत</dt><dd>₹1,250</dd></div>
+            </dl>
+            <div class="figure">
+              <span class="figure-label">इतना लीजिए</span>
+              <span class="sticker">₹1,500</span>
+              <ul class="figure-notes"><li>घंटे का ₹250 माना है</li><li>₹250 आपकी बचत</li></ul>
+            </div>
+          </div>
+        </article>
+
+        <article class="turn">
+          <div class="stamp">पोस्टर बनाया</div>
+          <div class="slip slip--poster">
+            <header class="slip-hd"><h3>आम का अचार</h3><span class="slip-meta">₹40 जार</span></header>
+            <img class="poster-preview" id="poster-in-slip" alt="आम के अचार का पोस्टर" />
+            <footer class="slip-ft">
+              <button class="btn btn--wa">व्हाट्सऐप पर भेजें</button>
+              <button class="btn btn--ghost">फ़ोटो</button>
+            </footer>
+          </div>
+        </article>
+
+        <article class="turn">
+          <div class="stamp">संदेश लिखा</div>
+          <div class="slip slip--message">
+            <header class="slip-hd"><h3>रीना के लिए</h3><span class="slip-meta">याद दिलाना</span></header>
+            <blockquote class="message-text">नमस्ते रीना जी, आपके 10 जार अचार शुक्रवार को तैयार मिलेंगे। ₹200 बाकी हैं, UPI से भेज सकती हैं: sunita@upi</blockquote>
+            <footer class="slip-ft"><button class="btn btn--wa">व्हाट्सऐप पर भेजें</button></footer>
+          </div>
+        </article>
+
+        <article class="turn">
+          <div class="stamp">वीडियो ढूँढे</div>
+          <div class="slip slip--links">
+            <header class="slip-hd"><h3>अचार की पैकिंग</h3></header>
+            <footer class="slip-ft">
+              <a class="btn btn--ghost" href="#">यूट्यूब पर देखें</a>
+              <a class="btn btn--ghost" href="#">तस्वीरें देखें</a>
+            </footer>
+          </div>
+        </article>
+
+        <article class="turn">
+          <div class="slip slip--help">
+            <header class="slip-hd"><h3>साथी क्या कर सकती है</h3></header>
+            <ul class="abilities">
+              <li><button class="ability"><span class="ability-name">दाम निकालना</span><span class="ability-example">“आम 400, तेल 180, मसाले 220। 40 जार बने।”</span></button></li>
+              <li><button class="ability"><span class="ability-name">ऑर्डर लिखना</span><span class="ability-example">“रीना को 10 जार शुक्रवार तक।”</span></button></li>
+              <li><button class="ability"><span class="ability-name">पैसे लिखना</span><span class="ability-example">“रीना ने 200 दे दिए।”</span></button></li>
+              <li><button class="ability"><span class="ability-name">महीने का हिसाब</span><span class="ability-example">“इस महीने कितना बचा?”</span></button></li>
+              <li><button class="ability"><span class="ability-name">पोस्टर बनाना</span><span class="ability-example">“आम के अचार का पोस्टर बनाओ।”</span></button></li>
+              <li><button class="ability"><span class="ability-name">याद दिलाना</span><span class="ability-example">“रीना को बाकी पैसों का संदेश लिखो।”</span></button></li>
+            </ul>
+          </div>
+        </article>
+
+      </section></main>
+    </div>
+  </figure>
+
+  <!-- 6. menu sheet -->
+  <figure class="frame" id="f-menu">
+    <figcaption>Menu sheet</figcaption>
+    <div class="app" data-lang="hi" data-mode="idle" data-brain="claude">
+      <div data-use="t-topbar"></div>
+      <main class="stage"><section class="thread">
+        <div class="home">
+          <h1 class="greeting">नमस्ते सुनीता जी।</h1>
+          <div data-use="t-today"></div>
+          <div data-use="t-stats"></div>
+        </div>
+      </section></main>
+      <footer class="dock">
+        <div data-use="t-chips-home"></div>
+        <div data-use="t-composer"></div>
+      </footer>
+      <div class="sheet" data-open="true"><div class="sheet-body">
+        <label class="menu-field"><span>UPI ID</span><input value="sunita@upi" inputmode="email" autocomplete="off" /></label>
+        <ul class="menu">
+          <li><button class="menu-item">साथी क्या कर सकती है</button></li>
+          <li><button class="menu-item">सुनीता की दुकान देखें</button></li>
+          <li><button class="menu-item">सब मिटाएँ</button></li>
+        </ul>
+      </div></div>
+      <div class="scrim" data-open="true"></div>
+    </div>
+  </figure>
+
+  <!-- 7. book in the sheet (phone) -->
+  <figure class="frame" id="f-book">
+    <figcaption>Book sheet on a phone: catalog, customers</figcaption>
+    <div class="app" data-lang="hi" data-mode="idle" data-brain="claude">
+      <div data-use="t-topbar"></div>
+      <main class="stage"><section class="thread">
+        <div class="home"><h1 class="greeting">नमस्ते सुनीता जी।</h1><div data-use="t-stats"></div></div>
+      </section></main>
+      <footer class="dock"><div data-use="t-composer"></div></footer>
+      <div class="sheet" data-open="true"><div class="sheet-body">
+        <aside class="book">
+          <h2 class="book-title">बही</h2>
+          <div data-use="t-catalog"></div>
+          <div data-use="t-customers"></div>
+        </aside>
+      </div></div>
+      <div class="scrim" data-open="true"></div>
+    </div>
+  </figure>
+
+  <!-- 8. other scripts: Tamil, Gujarati, English -->
+  <figure class="frame frame--tall" id="f-ta">
+    <figcaption>Tamil</figcaption>
+    <div class="app" data-lang="ta" data-mode="idle" data-brain="claude">
+      <main class="stage"><section class="thread">
+        <article class="turn">
+          <p class="me">மாங்காய் 400, எண்ணெய் 180. 40 ஜாடி.</p>
+          <div class="stamp">விலை கணக்கிட்டேன்</div>
+          <div class="slip slip--price">
+            <header class="slip-hd"><h3>மாங்காய் ஊறுகாய்</h3><span class="slip-meta">40 ஜாடி</span></header>
+            <dl class="rows">
+              <div class="row"><dt>மாங்காய்</dt><dd>₹400</dd></div>
+              <div class="row row--total"><dt>ஒரு ஜாடி செலவு</dt><dd>₹30</dd></div>
+            </dl>
+            <div class="figure"><span class="figure-label">விற்கும் விலை</span><span class="sticker">₹40</span>
+              <ul class="figure-notes"><li>ஜாடிக்கு ₹10 லாபம்</li></ul></div>
+          </div>
+          <p class="say">ஒரு ஜாடிக்கு ₹30 ஆகிறது. ₹40க்கு விற்கலாம்.</p>
+        </article>
+      </section></main>
+    </div>
+  </figure>
+
+  <figure class="frame frame--tall" id="f-gu">
+    <figcaption>Gujarati and English</figcaption>
+    <div class="app" data-lang="gu" data-mode="idle" data-brain="claude">
+      <main class="stage"><section class="thread">
+        <article class="turn">
+          <div class="stamp">ઑર્ડર લખ્યો</div>
+          <div class="slip slip--order">
+            <header class="slip-hd"><h3>રીના</h3><span class="slip-meta">ઑર્ડર 7</span></header>
+            <dl class="rows">
+              <div class="row"><dt>કેરીનું અથાણું, 10 બરણી</dt><dd>₹400</dd></div>
+              <div class="row row--ok"><dt>એડવાન્સ મળ્યું</dt><dd>₹200</dd></div>
+              <div class="row row--due"><dt>બાકી</dt><dd>₹200</dd></div>
+            </dl>
+          </div>
+          <p class="say">રીનાનો ઑર્ડર લખી લીધો. શુક્રવારે ₹200 લેવાના છે.</p>
+        </article>
+      </section></main>
+    </div>
+    <div class="app" data-lang="en" data-mode="idle" data-brain="claude">
+      <main class="stage"><section class="thread">
+        <article class="turn">
+          <div class="stamp">Price worked out</div>
+          <div class="slip slip--price">
+            <header class="slip-hd"><h3>Mango pickle</h3><span class="slip-meta">40 jars</span></header>
+            <dl class="rows">
+              <div class="row"><dt>Mangoes</dt><dd>₹400</dd></div>
+              <div class="row row--total"><dt>Cost of one jar</dt><dd>₹30</dd></div>
+            </dl>
+            <div class="figure"><span class="figure-label">Selling price</span><span class="sticker">₹40</span>
+              <ul class="figure-notes"><li>₹10 saved on each jar</li></ul></div>
+          </div>
+          <p class="say">One jar costs you ₹30. Sell it at ₹40.</p>
+        </article>
+      </section></main>
+    </div>
+  </figure>
+
+  <!-- 9. laptop -->
+  <figure class="frame frame--laptop" id="f-laptop">
+    <figcaption>Laptop, 1280 wide: thread on the left, the book beside it</figcaption>
+    <div class="app" data-lang="hi" data-mode="speaking" data-brain="claude">
+      <div data-use="t-topbar"></div>
+      <main class="stage">
+        <section class="thread">
+          <div data-use="t-price-turn"></div>
+        </section>
+        <aside class="book">
+          <h2 class="book-title">बही</h2>
+          <div data-use="t-today"></div>
+          <div data-use="t-catalog"></div>
+          <div data-use="t-customers"></div>
+        </aside>
+      </main>
+      <footer class="dock">
+        <div class="chips">
+          <button class="chip" style="--i:0">दाम बढ़ाओ</button>
+          <button class="chip" style="--i:1">पोस्टर बनाओ</button>
+        </div>
+        <div data-use="t-composer"></div>
+        <div data-use="t-live-closed"></div>
+      </footer>
+      <div class="sheet" data-open="false"><div class="sheet-body"></div></div>
+      <div class="scrim" data-open="false"></div>
+    </div>
+  </figure>
+
+  <!-- 10. the mark in every state and size -->
+  <figure class="frame frame--free" id="f-kolam">
+    <figcaption>The kolam: idle, listening, thinking, speaking at 128, 30 and 20 px</figcaption>
+    <div class="kolam-row on-paper" id="k-paper"></div>
+    <div class="kolam-row on-rani" id="k-rani"></div>
+    <div class="kolam-row on-jamun" id="k-jamun"></div>
+  </figure>
+
+  <!-- 11. posters -->
+  <figure class="frame frame--free" id="f-posters">
+    <figcaption>Posters, 1080 x 1350, drawn by drawPoster()</figcaption>
+    <div class="posters">
+      <img id="poster-product" alt="Product poster" />
+      <img id="poster-rate" alt="Rate card poster" />
+      <img id="poster-photo" alt="Product poster with a photo" />
+    </div>
+  </figure>
+
+</div>
+
+<script type="module">
+  import { mountKolam } from '/src/kolam.ts';
+  import { drawPoster } from '/src/poster.ts';
+
+  // Stamp the shared pieces into each frame.
+  for (const slot of document.querySelectorAll('[data-use]')) {
+    slot.replaceWith(document.getElementById(slot.dataset.use).content.cloneNode(true));
+  }
+
+  // Mount the mark wherever a size is given; the frame's data-mode decides the small ones.
+  for (const el of document.querySelectorAll('[data-kolam]')) {
+    const size = Number(el.dataset.kolam);
+    const mode = el.dataset.state ?? el.closest('.app')?.dataset.mode ?? 'idle';
+    const k = mountKolam(el, { size });
+    k.set(el.classList.contains('mic-mark') && mode !== 'listening' ? 'idle' : mode);
+  }
+
+  // Every state at every size, on each ground.
+  const marks = [];
+  for (const row of ['k-paper', 'k-rani', 'k-jamun']) {
+    for (const state of ['idle', 'listening', 'thinking', 'speaking']) {
+      for (const size of [128, 30, 20]) {
+        const cell = document.createElement('div');
+        const mark = document.createElement('span');
+        cell.append(mark, document.createTextNode(size === 128 ? state : String(size)));
+        document.getElementById(row).append(cell);
+        const k = mountKolam(mark, { size });
+        k.set(state);
+        marks.push(k);
+      }
+    }
+  }
+  window.__marks = marks;
+
+  // Posters.
+  const profile = { name: 'सुनीता', town: 'करनाल', work: 'घर का बना अचार', kind: 'goods', upi: 'sunita@upi' };
+  const product = {
+    kind: 'poster', variant: 'product', title: 'आम का अचार',
+    lines: ['घर का बना, सरसों के तेल में।', 'ऑर्डर के लिए व्हाट्सऐप कीजिए।'],
+    lineEn: 'Homemade mango pickle from Karnal', price: 40, unit: 'एक जार',
+  };
+  const rate = {
+    kind: 'poster', variant: 'rate_card', title: 'घर का बना अचार और मुरब्बा',
+    lines: ['ऑर्डर के लिए व्हाट्सऐप कीजिए।'], lineEn: 'Order on WhatsApp',
+    items: [
+      { id: 'a', name: 'आम का अचार', unit: 'जार', price: 40 },
+      { id: 'b', name: 'नींबू का अचार', unit: 'जार', price: 35 },
+      { id: 'c', name: 'मिर्च का अचार', unit: 'जार', price: 45 },
+      { id: 'd', name: 'आँवले का मुरब्बा', unit: 'डिब्बा', price: 120 },
+      { id: 'e', name: 'गाजर का अचार', unit: 'जार', price: 40 },
+    ],
+  };
+  const show = async (id, ...args) => {
+    const url = URL.createObjectURL(await drawPoster(...args));
+    for (const img of document.querySelectorAll(id)) img.src = url;
+  };
+  // A stand-in photo, drawn here so the bench needs no image file.
+  const fake = document.createElement('canvas');
+  fake.width = 900; fake.height = 1200;
+  const g = fake.getContext('2d');
+  g.fillStyle = '#7a4a1c'; g.fillRect(0, 0, 900, 1200);
+  g.fillStyle = '#d9862b'; g.beginPath(); g.arc(450, 620, 330, 0, 7); g.fill();
+  g.fillStyle = '#f2c14e'; g.beginPath(); g.arc(450, 620, 250, 0, 7); g.fill();
+  g.fillStyle = '#b5451b'; for (let i = 0; i < 40; i++) { g.beginPath(); g.arc(450 + 200 * Math.cos(i * 2.4) * (i / 40), 620 + 200 * Math.sin(i * 2.4) * (i / 40), 26, 0, 7); g.fill(); }
+  const photo = await new Promise((r) => fake.toBlob(r, 'image/jpeg', 0.9));
+
+  await Promise.all([
+    show('#poster-product, #poster-in-slip', product, profile, 'hi'),
+    show('#poster-rate', rate, profile, 'hi'),
+    show('#poster-photo', product, profile, 'hi', photo),
+  ]);
+  document.documentElement.dataset.ready = 'true';
+</script>
+</body>
+</html>
