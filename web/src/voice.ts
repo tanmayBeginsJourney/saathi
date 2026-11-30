@@ -66,6 +66,8 @@ function recognitionCtor(): (new () => Recognition) | null {
   return ((w.SpeechRecognition ?? w.webkitSpeechRecognition) as new () => Recognition) ?? null;
 }
 
+const SILENCE_MS = 2000;
+
 export const canListen = (): boolean => recognitionCtor() !== null;
 
 export type ListenError = 'denied' | 'nospeech' | 'failed';
@@ -98,12 +100,24 @@ export function listen(
   let error: ListenError | null = null;
   let cancelled = false;
   let ended = false;
+  let quiet = 0;
 
   rec.onresult = (e) => {
     let text = '';
     for (let i = 0; i < e.results.length; i++) text += e.results[i][0]?.transcript ?? '';
     heard = text.trim();
     if (!cancelled) on.onText(heard);
+    // Two seconds with no new words means she is done.
+    clearTimeout(quiet);
+    if (heard) {
+      quiet = window.setTimeout(() => {
+        try {
+          rec.stop();
+        } catch {
+          /* already stopped */
+        }
+      }, SILENCE_MS);
+    }
   };
   rec.onerror = (e) => {
     if (e.error === 'aborted') return;
@@ -114,6 +128,7 @@ export function listen(
   rec.onend = () => {
     if (ended) return;
     ended = true;
+    clearTimeout(quiet);
     if (cancelled) return;
     if (heard) on.onDone(heard);
     else on.onError(error ?? 'nospeech');
@@ -166,10 +181,12 @@ function voiceFor(lang: Lang): SpeechSynthesisVoice | null {
   );
 }
 
-/** Reads `text` aloud. Stays silent, and returns false, when the device has no voice for the language. */
-export function speak(text: string, lang: Lang, on?: { onStart?(): void; onEnd?(): void }): boolean {
+type SpeakOn = { onStart?(): void; onEnd?(): void };
+
+/** The device's own voice. Stays silent, and returns false, when it has no voice for the language. */
+function speakLocal(text: string, lang: Lang, on?: SpeakOn): boolean {
   const s = synth();
-  if (!s || !text.trim()) return false;
+  if (!s) return false;
   const voice = voiceFor(lang);
   if (!voice) return false;
   try {
@@ -188,12 +205,111 @@ export function speak(text: string, lang: Lang, on?: { onStart?(): void; onEnd?(
   }
 }
 
+let player: HTMLAudioElement | null = null;
+let playerUrl: string | null = null;
+let asking: AbortController | null = null;
+let ticket = 0;
+
+function stopPlayer(): void {
+  asking?.abort();
+  asking = null;
+  if (player) {
+    player.onended = null;
+    player.onerror = null;
+    player.pause();
+    player = null;
+  }
+  if (playerUrl) {
+    URL.revokeObjectURL(playerUrl);
+    playerUrl = null;
+  }
+}
+
+/** Reads `text` aloud: the server's voice first, the device's voice when the server has none. */
+export async function speak(text: string, lang: Lang, on?: SpeakOn): Promise<void> {
+  if (!text.trim()) return;
+  hush();
+  const mine = ++ticket;
+  const ctrl = new AbortController();
+  asking = ctrl;
+  let blob: Blob | null = null;
+  try {
+    const res = await fetch('/api/speak', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text, lang }),
+      signal: ctrl.signal,
+    });
+    if (res.status === 200 && (res.headers.get('content-type') ?? '').startsWith('audio/')) blob = await res.blob();
+  } catch {
+    /* no server voice: the device's voice may still read it */
+  }
+  if (mine !== ticket) return; // she spoke or typed while the voice was loading
+  asking = null;
+  if (blob && blob.size > 0) {
+    try {
+      playerUrl = URL.createObjectURL(blob);
+      const audio = new Audio(playerUrl);
+      player = audio;
+      const done = () => {
+        if (player !== audio) return;
+        stopPlayer();
+        on?.onEnd?.();
+      };
+      audio.onended = done;
+      audio.onerror = done;
+      await audio.play();
+      if (player === audio) on?.onStart?.();
+      return;
+    } catch {
+      stopPlayer();
+    }
+  }
+  if (mine === ticket) speakLocal(text, lang, on);
+}
+
 /** Stops reading at once. */
 export function hush(): void {
+  ticket++;
+  stopPlayer();
   try {
     const s = synth();
     if (s && (s.speaking || s.pending)) s.cancel();
   } catch {
     /* nothing to stop */
+  }
+}
+
+// ---- how loud she is, for the wave ----
+
+export type Meter = { level(): number; close(): void };
+
+/** Opens the microphone only to measure loudness (0 to 1). Null when it is refused or missing. */
+export async function openMeter(): Promise<Meter | null> {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctor();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    const buf = new Uint8Array(analyser.fftSize);
+    return {
+      level() {
+        analyser.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) {
+          const v = (buf[i] - 128) / 128;
+          sum += v * v;
+        }
+        return Math.min(1, Math.sqrt(sum / buf.length) * 4);
+      },
+      close() {
+        stream.getTracks().forEach((t) => t.stop());
+        void ctx.close().catch(() => undefined);
+      },
+    };
+  } catch {
+    return null;
   }
 }

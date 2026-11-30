@@ -1,115 +1,144 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ChangeEvent, CSSProperties, FormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent } from 'react';
-import { ArrowUp, BookOpen, Check, Lightbulb, Menu, Store, Trash2, Volume2, VolumeX } from 'lucide-react';
-import { LANGS } from '../../shared/types.js';
-import type { CardOf } from '../../shared/types.js';
-import { chip } from '../../shared/lines.js';
-import { catalogCard, customersCard, todayCard } from '../../shared/select.js';
-import { STRINGS, fill, money } from '../../shared/strings.js';
-import { Boundary, CardSlip, CatalogSlip, CustomersSlip, HelpSlip, TodaySlip, type Ctx } from './cards';
-import { mountKolam, type Kolam, type KolamState } from './kolam';
+import type { ChangeEvent, CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent, ReactNode } from 'react';
+import type { Card, CardOf, Profile } from '../../shared/types.js';
+import { STRINGS, UI, fill } from '../../shared/strings.js';
+import { CardView, posterCaption, shareText, type Ctx } from './cards';
+import { History } from './History';
+import { drawPoster } from './poster';
 import {
-  clearAll,
   getState,
+  goHome,
   loadShop,
+  markSent,
+  quiet,
   retryLast,
   send,
-  setLang,
   setNote,
-  setSpeaker,
-  setUpi,
-  showHelp,
   undoLast,
+  keepPhoto,
   useStore,
   type Via,
 } from './store';
-import { canListen, hush, listen, type Listener } from './voice';
+import { canListen, listen, openMeter, type Listener, type Meter } from './voice';
+import { Defs, Wave, type WaveMode } from './Wave';
 
-const WIDE = '(min-width: 960px)';
 const COUNT_MS = 1200; // dictation countdown before sending
 const DICTATION_MIN = 12; // characters landing at once that mark dictated or pasted text
 const HOLD_MS = 220; // how long the space bar is held before it becomes push-to-talk
-
-// The four chips on the home screen. Labels come from shared/lines.ts, which the server also reads.
-const STARTERS = ['new_order', 'payment_received', 'work_price', 'month_account'] as const;
+const LOGO_HOLD_MS = 2000; // long-press on the logo opens the text box
+const NO_PROFILE: Profile = { name: '', town: '', work: '', kind: 'goods' };
+const FILE_NAME = 'saathi-poster.png';
+const NO_WAVE: string[] = ['poster', 'ledger', 'catalog']; // tall cards take the wave's room
+const ERROR_NOTES = ['micDenied', 'noSpeech', 'micFailed', 'turn'];
 
 type Live = { kind: 'listen' | 'count'; text: string };
-type SheetKind = 'book' | 'menu' | 'lang';
 
-function attempt<T>(fn: () => T): T | null {
-  try {
-    return fn();
-  } catch {
-    return null;
-  }
+/** Saathi's mark: two hands gripping to form the S. The gradient follows the theme. */
+function Mark() {
+  return (
+    <svg viewBox="14 14 72 72" width="30" height="30" aria-hidden="true">
+      <defs>
+        <linearGradient id="mark-grad" gradientUnits="userSpaceOnUse" x1="20" y1="20" x2="80" y2="80">
+          <stop offset="0" style={{ stopColor: 'var(--grad-1)' }} />
+          <stop offset="0.5" style={{ stopColor: 'var(--grad-3)' }} />
+          <stop offset="1" style={{ stopColor: 'var(--grad-4)' }} />
+        </linearGradient>
+      </defs>
+      <g fill="none" stroke="url(#mark-grad)" strokeWidth="10.5" strokeLinejoin="round">
+        <path d="M 76 25 L 37 25 A 12 12 0 0 0 28.51 45.49 L 42.01 58.99" />
+        <path d="M 24 75 L 63 75 A 12 12 0 0 0 71.49 54.51 L 57.99 41.01" />
+      </g>
+    </svg>
+  );
 }
 
-/** Saathi's living mark. */
-function Mark({ block, className, size, mode }: { block?: boolean; className: string; size: number; mode: KolamState }) {
-  const el = useRef<HTMLElement | null>(null);
-  const kolam = useRef<Kolam | null>(null);
-  useEffect(() => {
-    if (!el.current) return;
-    kolam.current = attempt(() => mountKolam(el.current as HTMLElement, { size }));
-    return () => {
-      attempt(() => kolam.current?.destroy());
-      kolam.current = null;
-    };
-  }, [size]);
-  useEffect(() => {
-    attempt(() => kolam.current?.set(mode));
-  }, [mode]);
-  const ref = (node: HTMLElement | null) => {
-    el.current = node;
-  };
-  return block ? (
-    <div ref={ref} className={className} aria-hidden="true" />
-  ) : (
-    <span ref={ref} className={className} aria-hidden="true" />
+const icon = (d: ReactNode, size = 24) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {d}
+  </svg>
+);
+
+/** Saathi's line with at most one phrase in gradient. Line breaks in the text are kept. */
+function Line({ text, phrase }: { text: string; phrase?: string }) {
+  const at = phrase ? text.lastIndexOf(phrase) : -1;
+  const parts: { text: string; grad?: boolean }[] =
+    at < 0 || !phrase
+      ? [{ text }]
+      : [{ text: text.slice(0, at) }, { text: phrase, grad: true }, { text: text.slice(at + phrase.length) }];
+  return (
+    <>
+      {parts.map((p, i) => {
+        const lines = p.text.split('\n').map((l, j) => (
+          <span key={j}>
+            {j > 0 ? <br /> : null}
+            {l}
+          </span>
+        ));
+        return p.grad ? (
+          <span className="grad" key={i}>
+            {lines}
+          </span>
+        ) : (
+          <span key={i}>{lines}</span>
+        );
+      })}
+    </>
   );
+}
+
+/** The last rupee amount in a line: ₹ followed by digits and commas. */
+function lastAmount(text: string): string | undefined {
+  const all = text.match(/₹\s?\d[\d,]*(?:\.\d+)?/g);
+  return all ? all[all.length - 1] : undefined;
+}
+
+/** "आम 400 तेल 180" -> ["आम ₹400", "तेल ₹180"]. Only a run of name-and-number pairs from the start counts. */
+function captured(text: string): string[] {
+  const pairs = [...text.matchAll(/([^\s\d,।.₹]+)\s+(?:₹\s?)?(\d+(?:,\d+)*)(?!\d)/gu)];
+  if (pairs.length < 2 || pairs[0].index !== 0) return [];
+  return pairs.slice(0, 6).map((m) => `${m[1]} ₹${m[2]}`);
 }
 
 export function App() {
   const st = useStore();
   const s = STRINGS[st.lang];
+  const u = UI[st.lang];
   const profile = st.data.profile;
   const blocked = !st.online;
 
   const fine = useMemo(() => window.matchMedia('(pointer: fine)').matches, []);
-  const calm = useMemo(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches, []);
   const canMic = useMemo(() => canListen(), []);
 
-  const [wide, setWide] = useState(() => window.matchMedia(WIDE).matches);
   const [text, setText] = useState('');
   const [live, setLive] = useState<Live | null>(null);
-  const [sheet, setSheet] = useState<{ kind: SheetKind; open: boolean }>({ kind: 'menu', open: false });
-  const [askClear, setAskClear] = useState(false);
+  const [panel, setPanel] = useState(false);
+  const [box, setBox] = useState(false); // the visible text box, opened by a long-press on the logo
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
 
   const field = useRef<HTMLTextAreaElement>(null);
-  const thread = useRef<HTMLElement>(null);
-  const sheetEl = useRef<HTMLDivElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const bar = useRef<HTMLElement>(null);
   const prevLen = useRef(0);
   const burst = useRef({ start: 0, last: 0, chars: 0 });
   const counting = useRef<{ raf: number; timer: number } | null>(null);
   const pending = useRef(false); // dictated text waiting for the current turn to finish
   const listener = useRef<Listener | null>(null);
+  const meter = useRef<Meter | null>(null);
   const heard = useRef('');
   const ptt = useRef<{ timer: number; live: boolean } | null>(null);
-  const lastLive = useRef<Live | null>(null);
-  const sheetOpen = useRef(false);
-  sheetOpen.current = sheet.open;
-  if (live) lastLive.current = live;
-  const band = live ?? lastLive.current;
+  const logoHold = useRef<{ timer: number; fired: boolean }>({ timer: 0, fired: false });
+  const poster = useRef<{ key: string; blob: Blob } | null>(null);
+  const panelOpen = useRef(false);
+  panelOpen.current = panel;
+  const boxOpen = useRef(false);
+  boxOpen.current = box;
 
-  const mode: KolamState = live ? 'listening' : st.busy ? 'thinking' : st.speaking ? 'speaking' : 'idle';
+  // ---- the field keeps focus, so dictation (Wispr Flow) and plain typing always land in it ----
 
-  // ---- the composer keeps focus, so dictation always lands in it ----
-
-  const refocus = (force = false) => {
-    if (!fine) return;
+  const refocus = () => {
+    if (!fine && !boxOpen.current) return;
     requestAnimationFrame(() => {
-      if (!force && sheetOpen.current) return;
+      if (panelOpen.current) return;
       field.current?.focus({ preventScroll: true });
     });
   };
@@ -151,6 +180,7 @@ export function App() {
   const sendChip = (value: string) => {
     if (getState().busy) return;
     stopCount();
+    putText('');
     void send(value, 'chip');
     refocus();
   };
@@ -174,9 +204,18 @@ export function App() {
 
   // ---- the mic ----
 
+  const closeMeter = () => {
+    meter.current?.close();
+    meter.current = null;
+  };
+
   const startListen = () => {
-    if (listener.current || !canMic || !getState().online) return;
-    hush();
+    if (listener.current || !getState().online) return;
+    if (!canMic) {
+      setNote('micFailed');
+      return;
+    }
+    quiet();
     stopCount();
     setNote(null);
     heard.current = '';
@@ -188,12 +227,14 @@ export function App() {
       onDone: (t) => {
         listener.current = null;
         heard.current = '';
+        closeMeter();
         setLive(null);
         // Anything she had already typed goes out with what she said.
         submit([field.current?.value.trim(), t].filter(Boolean).join(' '), 'voice');
       },
       onError: (e) => {
         listener.current = null;
+        closeMeter();
         setLive(null);
         setNote(e === 'denied' ? 'micDenied' : e === 'nospeech' ? 'noSpeech' : 'micFailed');
         refocus();
@@ -205,51 +246,63 @@ export function App() {
     }
     listener.current = l;
     setLive({ kind: 'listen', text: '' });
+    // A second microphone stream measures loudness for the wave. On phones the recogniser needs the
+    // microphone to itself, so the wave moves on its own there.
+    if (fine) {
+      void openMeter().then((m) => {
+        if (!m) return;
+        if (listener.current === l) meter.current = m;
+        else m.close();
+      });
+    }
   };
 
   /** She is done speaking: deliver what was heard. */
   const stopListen = () => listener.current?.stop();
 
-  /** Stop without sending. What was heard so far stays in the field. */
+  /** Stop without sending. What was heard so far stays as her words. */
   const cancelListen = () => {
     const l = listener.current;
     if (!l) return;
     l.cancel();
     listener.current = null;
+    closeMeter();
     setLive(null);
     if (heard.current) putText([field.current?.value.trim(), heard.current].filter(Boolean).join(' '));
     heard.current = '';
     refocus();
   };
 
-  const stopLive = () => {
-    if (!stopCount()) cancelListen();
+  // ---- the history panel ----
+
+  const openPanel = () => {
+    stopCount();
+    cancelListen();
+    setPanel(true);
+  };
+  const closePanel = () => {
+    setPanel(false);
+    panelOpen.current = false;
     refocus();
   };
 
-  // ---- sheets ----
-
-  const openSheet = (kind: SheetKind) => {
-    stopCount();
-    setAskClear(false);
-    setSheet({ kind, open: true });
-  };
-  const closeSheet = () => {
-    setSheet((v) => ({ ...v, open: false }));
-    refocus(true);
-  };
-
   // Handlers below are read by window listeners, which outlive a render.
-  const act = useRef({ stopCount, submit, startListen, stopListen, cancelListen, closeSheet, refocus });
-  act.current = { stopCount, submit, startListen, stopListen, cancelListen, closeSheet, refocus };
+  const act = useRef({ stopCount, submit, startListen, stopListen, cancelListen, closePanel, refocus, putText });
+  act.current = { stopCount, submit, startListen, stopListen, cancelListen, closePanel, refocus, putText };
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       const a = act.current;
+      if (e.key === 'Escape' && panelOpen.current) {
+        e.preventDefault();
+        a.closePanel();
+        return;
+      }
+      if (panelOpen.current) return;
       pending.current = false;
-      hush(); // a key press means she is about to type or dictate
+      quiet(); // a key press means she is about to type or dictate
       if (counting.current) {
-        // Any key stops the countdown and leaves the text in the field. Enter sends it now.
+        // Any key stops the countdown and leaves the words where they are. Enter sends them now.
         const value = field.current?.value ?? '';
         a.stopCount();
         if (e.key === 'Enter' && !e.shiftKey) {
@@ -263,19 +316,16 @@ export function App() {
         return;
       }
       if (e.key === 'Escape') {
-        if (listener.current) {
-          e.preventDefault();
-          a.cancelListen();
-        } else if (sheetOpen.current) {
-          e.preventDefault();
-          a.closeSheet();
-        }
+        e.preventDefault();
+        if (listener.current) a.cancelListen();
+        else if (field.current?.value) a.putText('');
+        else if (boxOpen.current) setBox(false);
         return;
       }
-      if (sheetOpen.current || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const here = e.target === field.current || e.target === document.body;
       if (e.code === 'Space' && here && field.current && !field.current.value.trim()) {
-        // Holding space on an empty composer is push-to-talk.
+        // Holding space with nothing typed is push-to-talk.
         if (!canListen() || !getState().online) return;
         e.preventDefault();
         if (!e.repeat && !ptt.current && !listener.current) {
@@ -289,7 +339,7 @@ export function App() {
         }
         return;
       }
-      // A letter typed with nothing focused belongs in the composer.
+      // A letter typed with nothing focused belongs in the field.
       if (e.target === document.body && e.key.length === 1) field.current?.focus({ preventScroll: true });
     };
     const release = () => {
@@ -303,22 +353,20 @@ export function App() {
       if (e.code === 'Space') release();
     };
     const back = () => act.current.refocus();
-    const mq = window.matchMedia(WIDE);
-    const resized = () => setWide(mq.matches);
     window.addEventListener('keydown', down, true);
     window.addEventListener('keyup', up, true);
     window.addEventListener('blur', release);
     window.addEventListener('focus', back);
-    mq.addEventListener('change', resized);
     back();
     return () => {
       window.removeEventListener('keydown', down, true);
       window.removeEventListener('keyup', up, true);
       window.removeEventListener('blur', release);
       window.removeEventListener('focus', back);
-      mq.removeEventListener('change', resized);
       listener.current?.cancel();
       listener.current = null;
+      meter.current?.close();
+      meter.current = null;
       if (counting.current) {
         cancelAnimationFrame(counting.current.raf);
         clearTimeout(counting.current.timer);
@@ -342,36 +390,33 @@ export function App() {
     document.documentElement.lang = st.lang;
   }, [st.lang]);
 
-  // Back online: the composer is usable again, so it takes focus again.
   useEffect(() => {
     if (st.online) refocus();
   }, [st.online]);
 
-  // Keep the newest thing in the thread in view.
   useEffect(() => {
-    const turns = thread.current?.querySelectorAll('.turn');
-    const newest = turns?.length ? turns[turns.length - 1].lastElementChild : thread.current?.firstElementChild;
-    const box = thread.current;
-    if (!box || !newest) return;
-    // Scroll the thread itself; scrollIntoView would also drag clipped ancestors.
-    const top = turns?.length ? box.scrollHeight : 0;
-    box.scrollTo({ top, behavior: calm || !turns?.length ? 'auto' : 'smooth' });
-  }, [st.turns, calm]);
+    if (box) field.current?.focus({ preventScroll: true });
+  }, [box]);
 
-  // Opening a sheet moves focus into it.
+  // Her photo as an address the poster card can show.
   useEffect(() => {
-    if (!sheet.open) return;
-    requestAnimationFrame(() => sheetEl.current?.querySelector<HTMLElement>('button, input')?.focus());
-  }, [sheet.open, sheet.kind]);
+    if (!st.photo) {
+      setPhotoUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(st.photo);
+    setPhotoUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [st.photo]);
 
-  // ---- composer events ----
+  // ---- field events ----
 
   const onInput = (e: ChangeEvent<HTMLTextAreaElement>) => {
     const value = e.target.value;
     const added = value.length - prevLen.current;
     prevLen.current = value.length;
     setText(value);
-    hush();
+    quiet();
     if (st.note) setNote(null);
 
     const type = (e.nativeEvent as InputEvent).inputType ?? '';
@@ -391,7 +436,6 @@ export function App() {
     // A short spoken command ("पोस्टर बनाओ") is under 12 characters but still arrives as one paste.
     const pasted = !edit && (added >= DICTATION_MIN || (dropped && added >= 2));
     const streamed = added > 0 && b.chars >= DICTATION_MIN && now - b.start < b.chars * 25;
-    if (added >= 4) console.debug('[saathi] input', type || '(no inputType)', added);
 
     if (!value.trim()) {
       stopCount();
@@ -410,244 +454,307 @@ export function App() {
     }
   };
 
-  const onForm = (e: FormEvent) => {
-    e.preventDefault();
-    stopCount();
-    submit(field.current?.value ?? '', 'typed');
-  };
-
-  // A click on anything that is not a text field hands focus back to the composer.
+  // A click on anything that is not a text field hands focus back to the hidden field.
   const onAppClick = (e: MouseEvent<HTMLDivElement>) => {
-    if (!fine || sheetOpen.current) return;
+    if (!fine || panelOpen.current) return;
     if ((e.target as HTMLElement).closest('input, textarea, a')) return;
     if (window.getSelection()?.toString()) return;
     refocus();
   };
 
-  // ---- what to show ----
+  // ---- the logo: tap goes home, a two-second press opens the text box ----
 
-  const ctx: Ctx = { s, lang: st.lang, today: st.today, profile, say: sendChip, note: setNote };
-  const todayNow = profile ? attempt(() => todayCard(st.data, st.today)) : null;
+  const logoDown = () => {
+    const h = logoHold.current;
+    clearTimeout(h.timer);
+    h.fired = false;
+    h.timer = window.setTimeout(() => {
+      h.fired = true;
+      setBox((v) => !v);
+    }, LOGO_HOLD_MS);
+  };
+  const logoUp = () => clearTimeout(logoHold.current.timer);
+  const logoClick = () => {
+    if (logoHold.current.fired) {
+      logoHold.current.fired = false;
+      return;
+    }
+    stopCount();
+    cancelListen();
+    putText('');
+    goHome();
+  };
 
-  // Starter chips belong to the home screen; after a turn the server decides what to offer.
-  const lastTurn = st.turns[st.turns.length - 1];
-  const atHome = !lastTurn || lastTurn.help || lastTurn.undone;
-  const chips: { label: string; tap: () => void }[] = st.busy
-    ? []
-    : st.retry
-      ? [
-          {
-            label: s.err.retry,
-            tap: () => {
-              retryLast();
-              refocus();
-            },
-          },
-        ]
-      : st.chips.length
-        ? st.chips.map((c) => ({ label: c.label, tap: () => sendChip(c.say ?? c.label) }))
-        : profile
-          ? (atHome ? STARTERS.map((key) => chip(key, st.lang)) : []).map((c) => ({
-              label: c.label,
-              tap: () => sendChip(c.say ?? c.label),
-            }))
-          : [
-              {
-                label: s.seeSunita,
-                tap: () => {
-                  loadShop('sunita');
-                  refocus();
-                },
-              },
-            ];
+  // ---- what is on screen ----
 
-  const noteText = st.note ? (st.note === 'posterSaved' ? s.posterSaved : s.err[st.note]) : null;
+  const ctx: Ctx = { s, u, lang: st.lang, today: st.today, profile, data: st.data, photoUrl, say: sendChip };
   const listening = live?.kind === 'listen';
+  const show = live || !st.view ? null : st.view.show;
+  const target: Card | null = st.share; // the newest card that can go to WhatsApp
 
-  const book = (
-    <aside className="book" aria-label={s.book}>
-      <h2 className="book-title">{s.book}</h2>
-      {profile ? (
-        <BookSlips ctx={{ ...ctx, flash: st.flash }} today={todayNow} />
-      ) : (
-        <p className="book-empty">{s.empty}</p>
-      )}
-    </aside>
-  );
+  // The poster picture is drawn ahead of time, so "send" can hand it over within the tap.
+  const posterCard: CardOf<'poster'> | null = target?.kind === 'poster' ? target : null;
+  const posterKey = posterCard
+    ? [st.made.find((m) => m.card === posterCard)?.key ?? 'x', photoUrl ?? '', st.lang, profile?.name, profile?.town, profile?.upi].join('|')
+    : '';
+  useEffect(() => {
+    if (!posterCard) return;
+    let current = true;
+    drawPoster(posterCard, profile ?? NO_PROFILE, st.lang, st.photo)
+      .then((blob) => {
+        if (current) poster.current = { key: posterKey, blob };
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [posterKey]);
+
+  const share = async () => {
+    if (!target) {
+      setNote('nothingToSend');
+      return;
+    }
+    if (target.kind !== 'poster') {
+      const body = shareText(target, ctx);
+      if (body) window.open(`https://wa.me/?text=${encodeURIComponent(body)}`, '_blank', 'noopener');
+      return;
+    }
+    const caption = posterCaption(target, profile);
+    let blob = poster.current?.key === posterKey ? poster.current.blob : null;
+    if (!blob) {
+      try {
+        blob = await drawPoster(target, profile ?? NO_PROFILE, st.lang, st.photo);
+      } catch {
+        setNote('turn');
+        return;
+      }
+    }
+    // The share sheet reaches WhatsApp on a phone. On a laptop it rarely does, so save the file and open WhatsApp.
+    const touch = window.matchMedia?.('(pointer: coarse)').matches;
+    if (touch && typeof navigator.share === 'function') {
+      const file = new File([blob], FILE_NAME, { type: 'image/png' });
+      if (navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file], text: caption });
+          markSent(target);
+          return;
+        } catch (err) {
+          if ((err as DOMException)?.name === 'AbortError') return;
+        }
+      }
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = FILE_NAME;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    window.open(`https://wa.me/?text=${encodeURIComponent(caption)}`, '_blank', 'noopener');
+    markSent(target);
+    setNote('posterSaved');
+  };
+
+  const onPhoto = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    // With no poster yet, the photo starts one.
+    if (!keepPhoto(file)) submit(s.abilities[4]?.example ?? '', 'chip');
+    refocus();
+  };
+
+  // Saathi's line, and the one phrase in it that takes the gradient.
+  let line: string;
+  let phrase: string | undefined;
+  let isError = false;
+  const noteText = st.note
+    ? st.note === 'posterSaved'
+      ? s.posterSaved
+      : st.note === 'nothingToSend'
+        ? u.nothingToSend
+        : s.err[st.note]
+    : null;
+  if (blocked) {
+    line = s.err.offline;
+    isError = true;
+  } else if (noteText) {
+    line = noteText;
+    isError = ERROR_NOTES.includes(st.note ?? '');
+  } else if (st.line) {
+    line = st.line.text;
+    phrase = lastAmount(line);
+  } else if (st.busy) {
+    line = st.doing && st.doing !== 'wait' ? s.doing[st.doing] : s.doing.ask;
+  } else if (profile) {
+    const named = /\{name\}[^\s.।,!]*(?:\s+[^\s.।,!]+)?/.exec(s.greeting)?.[0] ?? '{name}';
+    line = `${fill(s.greeting, { name: profile.name })}\n${u.homeAsk}`;
+    phrase = fill(named, { name: profile.name });
+  } else {
+    line = u.welcome;
+    phrase = s.wordmark;
+  }
+
+  const home = !st.line && !st.busy && !noteText && !blocked && !st.view;
+  const size = home && profile && !live ? 'lg' : (show && show.kind !== 'price') || (home && !profile) || line.length > 90 ? 'sm' : 'md';
+
+  // Under the line: her words while she speaks or types, her last words after, or a hint.
+  const typing = !box && text.trim() ? text.trim() : '';
+  const hers = live ? live.text : typing || (st.line || st.busy ? (st.me ?? '') : '');
+  const hint = hers
+    ? `“${hers}${listening ? '…' : ''}”`
+    : listening
+      ? s.listening
+      : show?.kind === 'poster'
+        ? u.sendHint
+        : home
+          ? profile
+            ? u.homeHint
+            : u.welcomeHint
+          : '';
+
+  const pills: { label: string; tap: () => void }[] =
+    st.busy || live
+      ? []
+      : st.retry
+        ? [{ label: s.err.retry, tap: () => (retryLast(), refocus()) }]
+        : st.chips.map((c) => ({ label: c.label, tap: () => sendChip(c.say ?? c.label) }));
+  const canUndo = !!st.undoState && !st.busy;
+  const items = live ? captured(live.text) : [];
+
+  const mode: WaveMode = blocked ? 'off' : live ? 'listen' : st.busy ? 'think' : st.speaking ? 'speak' : 'idle';
+  const hideWave = !!show && NO_WAVE.includes(show.kind);
+  const waveHeight = live ? 260 : show || !profile ? 120 : 220;
+  const level = () => (listening && meter.current ? meter.current.level() : null);
 
   return (
-    <div className="app" data-lang={st.lang} data-mode={mode} data-brain={st.brain ?? undefined} onClick={onAppClick}>
-      <header className="topbar" inert={sheet.open}>
-        <div className="brand">
-          <Mark className="brand-mark" size={20} mode={mode} />
-          <span className="wordmark">{s.wordmark}</span>
-        </div>
-        <div className="topbar-actions">
-          <button type="button" className="pill lang-pill" aria-haspopup="dialog" onClick={() => openSheet('lang')}>
-            {s.name}
-          </button>
+    <div className="app" data-lang={st.lang} onClick={onAppClick}>
+      <div className="halftone" aria-hidden="true">
+        <div />
+        <div />
+      </div>
+      <Defs />
+
+      <div className="screen" inert={panel}>
+        <header className="top">
           <button
             type="button"
-            className="icon-btn"
-            aria-pressed={st.speaker}
-            aria-label={s.speaker}
-            onClick={() => setSpeaker(!st.speaker)}
+            className="logo"
+            aria-label={s.wordmark}
+            onPointerDown={logoDown}
+            onPointerUp={logoUp}
+            onPointerLeave={logoUp}
+            onPointerCancel={logoUp}
+            onContextMenu={(e) => e.preventDefault()}
+            onClick={logoClick}
           >
-            {st.speaker ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}
+            <Mark />
           </button>
-          {wide ? null : (
-            <button type="button" className="icon-btn" aria-label={s.book} aria-haspopup="dialog" onClick={() => openSheet('book')}>
-              <BookOpen aria-hidden="true" />
-            </button>
-          )}
-          <button type="button" className="icon-btn" aria-label={s.menu} aria-haspopup="dialog" onClick={() => openSheet('menu')}>
-            <Menu aria-hidden="true" />
+          <button type="button" className="round" aria-label={u.history} aria-haspopup="dialog" onClick={openPanel}>
+            {icon(<path d="M4 7h16M8 12h12M12 17h8" />)}
           </button>
-        </div>
-      </header>
+        </header>
 
-      {blocked ? (
-        <p className="notice" role="status">
-          {s.err.offline}
-        </p>
-      ) : st.brain === 'demo' ? (
-        <p className="notice">{s.demo}</p>
-      ) : null}
-
-      <main className="stage" inert={sheet.open}>
-        <section className="thread" ref={thread}>
-          {profile ? (
-            <div className="home">
-              <h1 className="greeting">{fill(s.greeting, { name: profile.name })}</h1>
-              {todayNow ? (
-                <Boundary>
-                  <TodaySlip card={todayNow} ctx={ctx} />
-                </Boundary>
-              ) : null}
-              {todayNow ? (
-                <div className="stats">
-                  <div className="stat stat--in">
-                    <span className="stat-label">{s.cameIn}</span>
-                    <span className="stat-value">{money(todayNow.month.in)}</span>
-                  </div>
-                  <div className="stat stat--out">
-                    <span className="stat-label">{s.spent}</span>
-                    <span className="stat-value">{money(todayNow.month.out)}</span>
-                  </div>
-                  <div className="stat stat--due">
-                    <span className="stat-label">{s.stillOwed}</span>
-                    <span className="stat-value">{money(todayNow.month.pending)}</span>
-                  </div>
-                </div>
-              ) : null}
+        <div className="says" data-size={size}>
+          <p className="line" data-error={isError || undefined} aria-live="polite">
+            <Line text={line} phrase={phrase} />
+          </p>
+          {hint ? (
+            <p className="hint" data-live={listening || undefined} data-typing={typing && !live ? true : undefined}>
+              {hint}
+            </p>
+          ) : null}
+          {live?.kind === 'count' ? (
+            <div className="countdown">
+              <i ref={bar} style={{ '--p': 0 } as CSSProperties} />
             </div>
-          ) : (
-            <div className="hello">
-              <Mark block className="hello-mark" size={120} mode={mode} />
-              <h1 className="hello-line">{s.helloLine}</h1>
-              <p className="hello-example">“{s.helloExample}”</p>
-            </div>
-          )}
-
-          {st.turns.map((t) => (
-            <article className="turn" key={t.id} data-undone={t.undone ? 'true' : undefined}>
-              {t.me ? (
-                <p className="me" data-via={t.me.via}>
-                  {t.me.text}
-                </p>
-              ) : null}
-              {t.help ? <HelpSlip ctx={ctx} /> : null}
-              {t.parts.map((p, i) => (
-                <Boundary key={p.key}>
-                  <div className="stamp">{s.did[p.tool] ?? ''}</div>
-                  <CardSlip
-                    card={p.card}
-                    ctx={ctx}
-                    onUndo={
-                      st.undoTurn === t.id && i === t.parts.length - 1 && !st.busy
-                        ? () => {
-                            undoLast();
-                            refocus();
-                          }
-                        : undefined
-                    }
-                  />
-                </Boundary>
+          ) : null}
+          {pills.length || (canUndo && st.undoKey === 0) ? (
+            <div className="pills">
+              {pills.map((c, i) => (
+                <button type="button" className="pill" key={`${i}:${c.label}`} onClick={c.tap}>
+                  {c.label}
+                </button>
               ))}
-              {t.doing ? (
-                <p className="doing">
-                  <span className="dots" aria-hidden="true">
-                    <i />
-                    <i />
-                    <i />
-                  </span>
-                  <span>{t.doing === 'wait' ? '' : (s.doing[t.doing] ?? '')}</span>
-                </p>
-              ) : null}
-              {t.undone ? (
-                <p className="say" aria-live="polite">
-                  {s.undone}
-                </p>
-              ) : t.say ? (
-                <p className="say" aria-live="polite">
-                  {t.say}
-                </p>
-              ) : null}
-              {t.failed ? (
-                <p className="say" data-error="true" role="alert">
-                  {st.online ? s.err.turn : s.err.offline}
-                </p>
-              ) : null}
-              {st.undoTurn === t.id && t.parts.length === 0 && !st.busy ? (
-                <button
-                  type="button"
-                  className="undo"
-                  onClick={() => {
-                    undoLast();
-                    refocus();
-                  }}
-                >
+              {canUndo && st.undoKey === 0 ? (
+                <button type="button" className="quiet" onClick={() => (undoLast(), refocus())}>
                   {s.undo}
                 </button>
               ) : null}
-            </article>
-          ))}
-        </section>
-
-        {wide ? book : null}
-      </main>
-
-      <footer className="dock" inert={sheet.open}>
-        {noteText ? (
-          <p className="notice dock-note" role="status">
-            {noteText}
-          </p>
-        ) : null}
-        <div className="chips">
-          {chips.map((c, i) => (
-            <button type="button" className="chip" key={`${i}:${c.label}`} style={{ '--i': i } as CSSProperties} onClick={c.tap}>
-              {c.label}
-            </button>
-          ))}
-        </div>
-        <form className="composer" onSubmit={onForm}>
+            </div>
+          ) : null}
+          {/* One field for everything typed or dictated. Off screen but focusable, unless the logo was long-pressed. */}
           <textarea
             ref={field}
-            className="field"
+            className={box ? 'field field--open' : 'field'}
             rows={1}
             value={text}
             onChange={onInput}
             onKeyDown={onFieldKey}
+            onBlur={() => {
+              if (!fine && !text.trim()) setBox(false);
+            }}
             placeholder={blocked ? s.err.offlineField : s.placeholder}
             aria-label={s.placeholder}
             disabled={blocked}
             enterKeyHint="send"
             autoComplete="off"
+            tabIndex={box ? 0 : -1}
           />
-          <button type="submit" className="send" aria-label={s.send} disabled={blocked || st.busy || !text.trim()}>
-            <ArrowUp aria-hidden="true" />
+        </div>
+
+        <main className="stage" data-card={show ? 'true' : 'false'}>
+          {hideWave ? <div className="gap" /> : <Wave mode={mode} height={waveHeight} level={level} />}
+          {show && st.view ? (
+            <div className="cards">
+              <CardView
+                key={st.view.key}
+                show={show}
+                ctx={ctx}
+                onUndo={canUndo && st.undoKey === st.view.key ? () => (undoLast(), refocus()) : undefined}
+              />
+            </div>
+          ) : null}
+        </main>
+
+        {items.length ? (
+          <div className="captured">
+            {items.map((it, i) => (
+              <span className="pill pill--still" key={i}>
+                {it}
+              </span>
+            ))}
+          </div>
+        ) : !profile && !live && !st.busy ? (
+          <p className="foot">
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => {
+                loadShop('sunita');
+                refocus();
+              }}
+            >
+              {s.seeSunita}
+            </button>
+          </p>
+        ) : home && !live ? (
+          <p className="foot">{u.micHint}</p>
+        ) : null}
+
+        <footer className="dock">
+          <button type="button" className="dock-btn" onClick={() => picker.current?.click()}>
+            {icon(
+              <>
+                <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+                <circle cx="12" cy="13" r="3.5" />
+              </>,
+            )}
+            <span>{s.photo}</span>
           </button>
-          {canMic ? (
+          <span className="mic-ring" data-on={listening}>
             <button
               type="button"
               className="mic"
@@ -656,180 +763,29 @@ export function App() {
               disabled={blocked}
               onClick={() => (listener.current ? stopListen() : startListen())}
             >
-              <Mark className="mic-mark" size={28} mode={mode} />
+              {icon(
+                <>
+                  <rect x="9" y="3" width="6" height="11" rx="3" />
+                  <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+                </>,
+                30,
+              )}
             </button>
-          ) : null}
-        </form>
-        <div className="live" data-open={live ? 'true' : 'false'} data-kind={band?.kind} inert={!live}>
-          <Mark block className="live-mark" size={120} mode={mode} />
-          <p className="live-label">{band?.kind === 'count' ? s.sending : s.listening}</p>
-          <p className="live-text">{band?.text}</p>
-          {band?.kind === 'count' ? (
-            <div className="countdown">
-              <i ref={bar} style={{ '--p': 0 } as CSSProperties} />
-            </div>
-          ) : null}
-          <button type="button" className="live-stop" onClick={stopLive}>
-            {s.stop}
+          </span>
+          <button type="button" className="dock-btn" onClick={() => void share()}>
+            {icon(
+              <>
+                <path d="M21 3 3 10.5l7 2.5 2.5 7z" />
+                <path d="m10 13 5-5" />
+              </>,
+            )}
+            <span>{s.send}</span>
           </button>
-        </div>
-      </footer>
-
-      <div
-        className="sheet"
-        ref={sheetEl}
-        data-open={sheet.open ? 'true' : 'false'}
-        data-kind={sheet.kind}
-        role="dialog"
-        aria-modal="true"
-        aria-label={sheet.kind === 'book' ? s.book : sheet.kind === 'lang' ? s.name : s.menu}
-        inert={!sheet.open}
-      >
-        <div className="sheet-body">
-          <button type="button" className="btn btn--ghost sheet-close" onClick={closeSheet}>
-            {s.close}
-          </button>
-          {sheet.kind === 'book' ? book : null}
-          {sheet.kind === 'lang' ? (
-            <ul className="menu">
-              {LANGS.map((l) => (
-                <li key={l}>
-                  <button
-                    type="button"
-                    className="menu-item"
-                    lang={l}
-                    aria-current={l === st.lang ? 'true' : undefined}
-                    onClick={() => {
-                      setLang(l);
-                      closeSheet();
-                    }}
-                  >
-                    <span>{STRINGS[l].name}</span>
-                    {l === st.lang ? <Check aria-hidden="true" /> : null}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {sheet.kind === 'menu' ? (
-            <ul className="menu">
-              {profile ? (
-                <li>
-                  <label className="menu-field">
-                    <span>UPI ID</span>
-                    <input
-                      type="text"
-                      value={profile.upi ?? ''}
-                      onChange={(e) => setUpi(e.target.value)}
-                      placeholder="name@upi"
-                      inputMode="email"
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                  </label>
-                </li>
-              ) : null}
-              <li>
-                <button
-                  type="button"
-                  className="menu-item"
-                  onClick={() => {
-                    showHelp();
-                    closeSheet();
-                  }}
-                >
-                  <Lightbulb aria-hidden="true" />
-                  <span>{s.whatCan}</span>
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  className="menu-item"
-                  onClick={() => {
-                    loadShop('sunita');
-                    closeSheet();
-                  }}
-                >
-                  <Store aria-hidden="true" />
-                  <span>{s.seeSunita}</span>
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  className="menu-item"
-                  onClick={() => {
-                    loadShop('rita');
-                    closeSheet();
-                  }}
-                >
-                  <Store aria-hidden="true" />
-                  <span>{s.seeRita}</span>
-                </button>
-              </li>
-              <li>
-                {askClear ? (
-                  <>
-                    <p className="menu-ask" role="alert">
-                      {s.clear.ask}
-                    </p>
-                    <div className="slip-ft">
-                      <button
-                        type="button"
-                        className="btn btn--primary"
-                        onClick={() => {
-                          clearAll();
-                          closeSheet();
-                        }}
-                      >
-                        {s.clear.yes}
-                      </button>
-                      <button type="button" className="btn btn--ghost" onClick={() => setAskClear(false)}>
-                        {s.clear.no}
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <button type="button" className="menu-item" onClick={() => setAskClear(true)}>
-                    <Trash2 aria-hidden="true" />
-                    <span>{s.clear.label}</span>
-                  </button>
-                )}
-              </li>
-            </ul>
-          ) : null}
-        </div>
+        </footer>
       </div>
-      <div className="scrim" data-open={sheet.open ? 'true' : 'false'} onClick={closeSheet} />
-    </div>
-  );
-}
 
-/** The book: today, the price list and customers, straight from state. */
-function BookSlips({ ctx, today }: { ctx: Ctx; today: CardOf<'today'> | null }) {
-  const st = getState();
-  const catalog = attempt(() => catalogCard(st.data));
-  const customers = attempt(() => customersCard(st.data));
-  return (
-    <>
-      {today ? (
-        <Boundary>
-          <TodaySlip card={today} ctx={ctx} />
-        </Boundary>
-      ) : null}
-      {catalog ? (
-        <Boundary>
-          <CatalogSlip card={catalog} ctx={ctx} />
-        </Boundary>
-      ) : null}
-      {customers ? (
-        <Boundary>
-          <CustomersSlip card={customers} ctx={ctx} />
-        </Boundary>
-      ) : null}
-    </>
+      <History st={st} ctx={ctx} open={panel} onClose={closePanel} />
+      <input ref={picker} type="file" accept="image/*" capture="environment" hidden tabIndex={-1} aria-hidden="true" onChange={onPhoto} />
+    </div>
   );
 }

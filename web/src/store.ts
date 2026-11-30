@@ -1,40 +1,43 @@
-// One small store for the whole app: her shop, the thread, and what the app is doing right now.
+// One small store for the whole app: her shop, what Saathi last said, the card on screen, and what the app is doing.
 import { useSyncExternalStore } from 'react';
 import { EMPTY_STATE, LANGS } from '../../shared/types.js';
-import type { Card, Chip, Lang, State, ToolName, TurnRequest } from '../../shared/types.js';
+import type { Card, CardOf, Chip, Lang, State, ToolName, TurnRequest } from '../../shared/types.js';
 import { seedShop } from '../../shared/seed.js';
+import { fallbackLine } from '../../shared/lines.js';
 import { STRINGS } from '../../shared/strings.js';
 import { getHealth, postTurn } from './api';
 import { followLang, hush, replyLang, speak } from './voice';
 
 export type Via = TurnRequest['via'];
-export type Part = { key: number; card: Card; tool: ToolName };
-export type Turn = {
-  id: number;
-  me?: { text: string; via: Via };
-  doing: ToolName | 'wait' | null; // null once the turn is over
-  parts: Part[];
-  say?: string;
-  failed?: boolean;
-  help?: boolean; // the "what Saathi can do" slip
-  undone?: boolean;
-};
-export type NoteKey = 'micDenied' | 'noSpeech' | 'micFailed' | 'turn' | 'posterSaved';
+/** What the content card can show: a card from the server, or the list of what Saathi can do. */
+export type Show = Card | { kind: 'help' };
+export type View = { key: number; show: Show };
+export type Made = { key: number; card: CardOf<'poster'>; day: string; sent?: boolean };
+export type Line = { text: string; error?: boolean };
+export type NoteKey = 'micDenied' | 'noSpeech' | 'micFailed' | 'turn' | 'posterSaved' | 'nothingToSend';
+export type Theme = 'light' | 'dark';
 
 export type Store = {
   data: State;
   undoState?: State;
-  undoTurn?: number; // the turn whose newest slip carries "वापस लें"
+  undoKey?: number; // key of the card that carries "वापस लें"; 0 when the turn that wrote showed no card
   lang: Lang;
   speaker: boolean;
-  turns: Turn[];
+  theme: Theme;
+  line: Line | null; // Saathi's line; null shows the greeting
+  me: string | null; // her last words
+  view: View | null;
+  share: Card | null; // the newest card that can go to WhatsApp
+  made: Made[]; // posters made this session
+  photo: Blob | null; // her product photo
+  seen: Record<string, string>; // the day each order and item first appeared
   chips: Chip[];
-  retry?: { turn: number; text: string; via: Via };
+  retry?: { text: string; via: Via };
   busy: boolean;
+  doing: ToolName | 'wait' | null;
   speaking: boolean;
   brain: 'claude' | 'demo' | null;
   online: boolean;
-  flash: string[]; // keys of book rows that just changed: o:<order id>, i:<item id>, c:<customer>
   today: string;
   note: NoteKey | null;
 };
@@ -42,6 +45,8 @@ export type Store = {
 const STATE_KEY = 'saathi_state';
 const LANG_KEY = 'saathi_lang';
 const SPEAKER_KEY = 'saathi_speaker';
+const THEME_KEY = 'saathi_theme';
+const SEEN_KEY = 'saathi_seen';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 export const localDay = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -79,17 +84,49 @@ function loadLang(): Lang {
   return saved && LANGS.includes(saved) ? saved : 'hi';
 }
 
+function loadSeen(): Record<string, string> {
+  try {
+    const v = JSON.parse(read(SEEN_KEY) ?? '{}') as Record<string, string>;
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Orders and items carry no "made on" date, so the day each first appears here is kept beside the state. */
+function stamp(data: State, seen: Record<string, string>, today: string): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const o of data.orders) next[`o:${o.id}`] = seen[`o:${o.id}`] ?? today;
+  for (const i of data.items) next[`i:${i.id}`] = seen[`i:${i.id}`] ?? today;
+  return next;
+}
+
+function applyTheme(theme: Theme): void {
+  if (typeof document !== 'undefined') document.documentElement.dataset.theme = theme;
+}
+
+const firstData = loadState();
+const firstTheme: Theme = read(THEME_KEY) === 'dark' ? 'dark' : 'light';
+applyTheme(firstTheme);
+
 let S: Store = {
-  data: loadState(),
+  data: firstData,
   lang: loadLang(),
   speaker: read(SPEAKER_KEY) !== 'off',
-  turns: [],
+  theme: firstTheme,
+  line: null,
+  me: null,
+  view: null,
+  share: null,
+  made: [],
+  photo: null,
+  seen: stamp(firstData, loadSeen(), localDay()),
   chips: [],
   busy: false,
+  doing: null,
   speaking: false,
   brain: null,
   online: typeof navigator === 'undefined' ? true : navigator.onLine,
-  flash: [],
   today: localDay(),
   note: null,
 };
@@ -118,10 +155,22 @@ export function setLang(lang: Lang): void {
   set({ lang });
 }
 
+/** Stops Saathi's voice at once. */
+export function quiet(): void {
+  hush();
+  if (S.speaking) set({ speaking: false });
+}
+
 export function setSpeaker(on: boolean): void {
-  if (!on) hush();
+  if (!on) quiet();
   write(SPEAKER_KEY, on ? 'on' : 'off');
   set({ speaker: on });
+}
+
+export function setTheme(theme: Theme): void {
+  write(THEME_KEY, theme);
+  applyTheme(theme);
+  set({ theme });
 }
 
 let noteTimer = 0;
@@ -131,49 +180,50 @@ export function setNote(note: NoteKey | null): void {
   if (note !== S.note) set({ note });
 }
 
-function saveData(data: State): void {
+function saveData(data: State): Record<string, string> {
   write(STATE_KEY, JSON.stringify(data));
+  const seen = stamp(data, S.seen, localDay());
+  write(SEEN_KEY, JSON.stringify(seen));
+  return seen;
 }
 
-export const customerKey = (name: string) => name.trim().replace(/\s+/g, ' ').toLocaleLowerCase();
-
-function changedRows(prev: State, next: State): string[] {
-  const keys = new Set<string>();
-  const orders = new Map(prev.orders.map((o) => [o.id, JSON.stringify(o)]));
-  for (const o of next.orders) {
-    if (orders.get(o.id) !== JSON.stringify(o)) {
-      keys.add(`o:${o.id}`);
-      keys.add(`c:${customerKey(o.customer)}`);
-    }
-  }
-  const items = new Map(prev.items.map((i) => [i.id, JSON.stringify(i)]));
-  for (const i of next.items) if (items.get(i.id) !== JSON.stringify(i)) keys.add(`i:${i.id}`);
-  return [...keys];
-}
-
-let flashTimer = 0;
-function flash(prev: State, next: State): void {
-  const keys = changedRows(prev, next);
-  if (!keys.length) return;
-  clearTimeout(flashTimer);
-  set({ flash: keys });
-  flashTimer = window.setTimeout(() => set({ flash: [] }), 700);
-}
+const SHAREABLE: Card['kind'][] = ['poster', 'order', 'payment', 'catalog', 'message'];
+const canShare = (card: Show): card is Card => SHAREABLE.includes(card.kind as Card['kind']);
 
 // ---- the shop ----
 
 function resetThread(data: State): void {
-  hush();
+  quiet();
   history = [];
-  saveData(data);
-  set({ data, undoState: undefined, undoTurn: undefined, turns: [], chips: [], retry: undefined, note: null, today: localDay() });
+  lastChipKey = '';
+  S = { ...S, seen: {} };
+  const seen = saveData(data);
+  set({
+    data,
+    seen,
+    undoState: undefined,
+    undoKey: undefined,
+    line: null,
+    me: null,
+    view: null,
+    share: null,
+    made: [],
+    photo: null,
+    chips: [],
+    retry: undefined,
+    doing: null,
+    note: null,
+    today: localDay(),
+  });
 }
 
 /** Loads a demo shop in the browser. False when it could not be built. */
 export function loadShop(which: 'sunita' | 'rita'): boolean {
   if (S.busy) return false;
   try {
-    resetThread(seedShop(which, localDay()));
+    // The third argument (the language of the seed data) is optional on the shared side.
+    const seed = seedShop as (which: 'sunita' | 'rita', today: string, lang?: Lang) => State;
+    resetThread(seed(which, localDay(), S.lang));
     return true;
   } catch {
     setNote('turn');
@@ -190,33 +240,75 @@ export function setUpi(value: string): void {
   if (!S.data.profile) return;
   const upi = value.replace(/\s/g, '');
   const data: State = { ...S.data, profile: { ...S.data.profile, upi: upi || undefined } };
-  saveData(data);
-  set({ data });
+  const seen = saveData(data);
+  set({ data, seen });
 }
 
 /** Restores the state from before the last turn that wrote. No server call. */
 export function undoLast(): void {
   const back = S.undoState;
   if (!back || S.busy) return;
-  hush();
-  const prev = S.data;
+  quiet();
   const s = STRINGS[S.lang];
   history.push({ role: 'user', text: s.undo }, { role: 'assistant', text: s.undone });
-  saveData(back);
+  const seen = saveData(back);
   set({
     data: back,
+    seen,
     undoState: undefined,
-    undoTurn: undefined,
+    undoKey: undefined,
     chips: [],
     retry: undefined,
-    turns: S.turns.map((t) => (t.id === S.undoTurn ? { ...t, undone: true } : t)),
+    view: null,
+    share: null,
+    me: null,
+    line: { text: s.undone },
   });
-  flash(prev, back);
 }
 
-/** Adds the "what Saathi can do" slip to the thread. */
-export function showHelp(): void {
-  set({ turns: [...S.turns.filter((t) => !t.help), { id: ++seq, help: true, doing: null, parts: [] }] });
+/** Puts a card on screen without a turn: from the history panel, or after she picks a photo. */
+export function openCard(show: Show): void {
+  if (S.busy) return;
+  quiet();
+  let text = '';
+  if (show.kind === 'help') text = STRINGS[S.lang].whatCan;
+  else {
+    try {
+      text = fallbackLine(show, S.lang, { today: S.today });
+    } catch {
+      text = '';
+    }
+  }
+  set({
+    view: { key: ++seq, show },
+    line: text ? { text } : null,
+    me: null,
+    chips: [],
+    retry: undefined,
+    note: null,
+    share: canShare(show) ? show : S.share,
+  });
+}
+
+/** Back to the greeting. */
+export function goHome(): void {
+  if (S.busy) return;
+  quiet();
+  set({ view: null, line: null, me: null, chips: [], retry: undefined, note: null });
+}
+
+/** Keeps her photo. True when a poster was there to redraw; false means a poster has to be asked for. */
+export function keepPhoto(photo: Blob): boolean {
+  set({ photo });
+  const last = S.made[S.made.length - 1];
+  if (!last) return false;
+  if (S.view?.show !== last.card) openCard(last.card);
+  return true;
+}
+
+export function markSent(card: Card): void {
+  if (card.kind !== 'poster') return;
+  set({ made: S.made.map((m) => (m.card === card ? { ...m, sent: true } : m)) });
 }
 
 export function refreshToday(): void {
@@ -233,14 +325,13 @@ export async function refreshHealth(): Promise<void> {
 }
 
 /** Sends her words and applies each event as it arrives. False when nothing was sent. */
-export async function send(raw: string, via: Via, replaceTurn?: number): Promise<boolean> {
+export async function send(raw: string, via: Via): Promise<boolean> {
   const text = raw.trim();
   if (!text || S.busy || !S.online) return false;
-  hush();
+  quiet();
   const lang = followLang(text, S.lang);
   setLang(lang);
 
-  const id = ++seq;
   const today = localDay();
   const req: TurnRequest = {
     text,
@@ -253,16 +344,20 @@ export async function send(raw: string, via: Via, replaceTurn?: number): Promise
     now: localTime(),
   };
   set({
-    turns: [...S.turns.filter((t) => t.id !== replaceTurn), { id, me: { text, via }, doing: 'wait', parts: [] }],
+    me: text,
+    line: null,
+    view: null,
+    undoKey: undefined,
     chips: [],
     retry: undefined,
     busy: true,
+    doing: 'wait',
     note: null,
     today,
   });
 
-  const patch = (p: Partial<Turn>) => set({ turns: S.turns.map((t) => (t.id === id ? { ...t, ...p } : t)) });
-  const parts: Part[] = [];
+  const tools: ToolName[] = [];
+  let cards = 0;
   let said = '';
   let failed = false;
   let wrote = false;
@@ -271,25 +366,34 @@ export async function send(raw: string, via: Via, replaceTurn?: number): Promise
     await postTurn(req, (ev) => {
       switch (ev.type) {
         case 'doing':
-          patch({ doing: ev.tool });
+          set({ doing: ev.tool });
           break;
-        case 'card':
-          parts.push({ key: ++seq, card: ev.card, tool: ev.tool });
-          patch({ parts: [...parts] });
+        case 'card': {
+          // The newest card takes the screen. Posters are also kept for the history panel.
+          cards++;
+          tools.push(ev.tool);
+          const key = ++seq;
+          const card = ev.card;
+          set({
+            view: { key, show: card },
+            share: canShare(card) ? card : S.share,
+            made: card.kind === 'poster' ? [...S.made, { key, card, day: today }] : S.made,
+            undoKey: wrote ? key : S.undoKey,
+          });
           break;
+        }
         case 'say':
           said = ev.text;
-          patch({ say: ev.text });
+          set({ line: { text: ev.text } });
           if (S.speaker) {
-            speak(ev.text, replyLang(ev.text, lang), {
+            void speak(ev.text, replyLang(ev.text, lang), {
               onStart: () => set({ speaking: true }),
               onEnd: () => set({ speaking: false }),
             });
           }
           break;
-        case 'chips':
-        {
-          // The same chip row two turns running reads as noise, so the repeat is dropped.
+        case 'chips': {
+          // The same options two turns running read as noise, so the repeat is dropped.
           const next = Array.isArray(ev.chips) ? ev.chips.filter((c) => c && c.label).slice(0, 4) : [];
           const key = next.map((c) => c.label).join('|');
           set({ chips: key && key === lastChipKey ? [] : next });
@@ -298,17 +402,16 @@ export async function send(raw: string, via: Via, replaceTurn?: number): Promise
         }
         case 'state': {
           const prev = S.data;
-          saveData(ev.state);
+          const seen = saveData(ev.state);
           if (ev.wrote) {
             wrote = true;
-            set({ data: ev.state, undoState: prev, undoTurn: id });
-          } else if (parts.some((p) => p.tool === 'undo')) {
+            set({ data: ev.state, seen, undoState: prev, undoKey: S.view?.key ?? 0 });
+          } else if (tools.includes('undo')) {
             // The server took the last change back; there is nothing left to undo here.
-            set({ data: ev.state, undoState: undefined, undoTurn: undefined });
+            set({ data: ev.state, seen, undoState: undefined, undoKey: undefined });
           } else {
-            set({ data: ev.state });
+            set({ data: ev.state, seen });
           }
-          flash(prev, ev.state);
           break;
         }
         case 'error':
@@ -320,27 +423,30 @@ export async function send(raw: string, via: Via, replaceTurn?: number): Promise
     failed = true;
   }
 
-  if (!failed && !said && parts.length === 0) failed = true;
-  if (!failed || said || parts.length > 0) {
+  if (!failed && !said && cards === 0) failed = true;
+  if (!failed || said || cards > 0) {
     history.push({ role: 'user', text });
     if (said) history.push({ role: 'assistant', text: said });
   }
-  patch({ doing: null, failed: failed || undefined });
   set({
     busy: false,
-    // Resending a turn that already wrote would write twice, so no retry chip then.
-    retry: failed && !wrote ? { turn: id, text, via } : undefined,
+    doing: null,
+    line: failed && !said ? null : S.line,
+    note: failed && !said ? 'turn' : S.note,
+    // Resending a turn that already wrote would write twice, so no retry then.
+    retry: failed && !wrote ? { text, via } : undefined,
     chips: failed ? [] : S.chips,
   });
   if (failed) void refreshHealth();
   return true;
 }
 
-/** Sends the failed text again in place of the failed turn. */
+/** Sends the failed text again. */
 export function retryLast(): void {
   const r = S.retry;
-  if (r) void send(r.text, r.via, r.turn);
+  if (r) void send(r.text, r.via);
 }
+
 
 // ---- wiring ----
 
