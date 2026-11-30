@@ -108,6 +108,7 @@ export const useStore = (): Store => useSyncExternalStore(subscribe, getState);
 
 let seq = 0;
 let history: TurnRequest['history'] = [];
+let lastChipKey = '';
 
 // ---- small setters ----
 
@@ -287,8 +288,14 @@ export async function send(raw: string, via: Via, replaceTurn?: number): Promise
           }
           break;
         case 'chips':
-          set({ chips: Array.isArray(ev.chips) ? ev.chips.filter((c) => c && c.label).slice(0, 4) : [] });
+        {
+          // The same chip row two turns running reads as noise, so the repeat is dropped.
+          const next = Array.isArray(ev.chips) ? ev.chips.filter((c) => c && c.label).slice(0, 4) : [];
+          const key = next.map((c) => c.label).join('|');
+          set({ chips: key && key === lastChipKey ? [] : next });
+          lastChipKey = key;
           break;
+        }
         case 'state': {
           const prev = S.data;
           saveData(ev.state);
