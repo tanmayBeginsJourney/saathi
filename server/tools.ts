@@ -105,6 +105,12 @@ export function findItem(state: State, query: string | undefined): Item | null {
   if (sub.length === 1) return sub[0];
   const unit = state.items.filter((i) => i.unit && (fold(i.unit) === q || q.split(' ').includes(fold(i.unit))));
   if (unit.length === 1) return unit[0];
+  // The unit word or the item name written in another script: "jar", "ஜார்" for जार.
+  const sk = skeleton(q);
+  if (sk.replace(/ /g, '').length >= 2) {
+    const other = state.items.filter((i) => skeleton(i.name) === sk || (i.unit && skeleton(i.unit) === sk));
+    if (other.length === 1) return other[0];
+  }
   return null;
 }
 
@@ -494,7 +500,7 @@ const addOrder = def({
           state,
           ctx,
           'err_clash',
-          `Clash: ${other.customer} is already booked on ${formatDay(due, ctx.lang)} at ${other.time} (${formatTime(other.time ?? '', ctx.lang)}) for ${other.hours ?? 1} hour(s). Nothing was saved. Tell her and ask for another time.`,
+          `Clash: ${other.customer} is already booked on ${formatDay(due, ctx.lang)} at ${other.time} (${formatTime(other.time ?? '', ctx.lang)}) for ${other.hours ?? 1} hour(s). Nothing was saved. Use ask: the question must first say that this customer is already booked at that time, then ask for another time.`,
           { customer: other.customer, time: formatTime(other.time ?? '', ctx.lang) },
         );
       }
@@ -680,7 +686,7 @@ const updateOrder = def({
     if (next.status === 'open' && next.time && (input.day || input.time)) {
       const other = clashWith(state, next.due, next.time, next.hours ?? 1, next.id);
       if (other) {
-        return fail(state, ctx, 'err_clash', `Clash: ${other.customer} is already booked on ${formatDay(next.due, ctx.lang)} at ${other.time}. Nothing was changed. Ask for another time.`, {
+        return fail(state, ctx, 'err_clash', `Clash: ${other.customer} is already booked on ${formatDay(next.due, ctx.lang)} at ${other.time}. Nothing was changed. Use ask: the question must first say that this customer is already booked at that time, then ask for another time.`, {
           customer: other.customer,
           time: formatTime(other.time ?? '', ctx.lang),
         });

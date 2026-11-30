@@ -10,7 +10,7 @@ import { profitAt } from '../shared/pricing.js';
 import { chip, fallbackLine, line } from '../shared/lines.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 import { isToolName, runTool, toolDefinitions, type Ctx } from './tools.js';
-import { asciiDigits, brainTurn, priorHistory, spokenNumbers } from './brain.js';
+import { asciiDigits, brainTurn, plan, priorHistory, spokenNumbers } from './brain.js';
 
 export const DEFAULT_MODEL = 'claude-haiku-5-5';
 const MAX_MODEL_CALLS = 6;
@@ -389,10 +389,19 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
       for (const use of uses) {
         if (isToolName(use.name)) emit({ type: 'doing', tool: use.name });
         let out = runTool(use.name, state, use.input, ctx);
-        if (out.ask && wrongScript(out.ask.question, want.script) && languageRetries < 1) {
-          // The question must be in her language too: hand it back once instead of showing it.
-          languageRetries++;
-          out = { state, result: { error: `The question and its options are in the wrong language. Call ask again with them written in: ${want.label}` } };
+        if (out.ask) {
+          // The question and its options must be in her language too. Saved names stay as saved.
+          const saved = new Set([...state.orders.map((o) => o.customer.trim()), ...state.items.flatMap((i) => [i.name, i.unit])]);
+          const off = (o: string) => !saved.has(o.trim()) && wrongScript(o, want.script);
+          if (wrongScript(out.ask.question, want.script) || out.ask.options.some(off)) {
+            if (languageRetries < 1) {
+              // Hand it back once instead of showing it.
+              languageRetries++;
+              out = { state, result: { error: `The question or an option is in the wrong language. Call ask again with the question and every option written in: ${want.label}` } };
+            } else {
+              out.ask.options = out.ask.options.filter((o) => !off(o));
+            }
+          }
         }
         state = out.state;
         calls.push({ name: use.name, input: use.input, result: out.result });
@@ -416,6 +425,27 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
     // Nothing has run yet: let the rule parser take the whole turn.
     if (!calls.length) return demoTurn(req, emit, true, error);
     say = '';
+  }
+
+  // She asked to see something and the model answered from the state block without a card:
+  // show is read-only, so put the card on screen anyway when the rule parser reads it as a view.
+  if (!calls.length && !asked && !error) {
+    try {
+      const p = plan(req);
+      if (p.kind === 'tool' && p.tool === 'show') {
+        emit({ type: 'doing', tool: 'show' });
+        const out = runTool('show', state, p.input, ctx);
+        calls.push({ name: 'show', input: p.input, result: out.result });
+        facts.push(JSON.stringify(out.result));
+        if (out.card) {
+          lastCard = out.card;
+          lastChips = out.chips ?? [];
+          emit({ type: 'card', card: out.card, tool: 'show' });
+        }
+      }
+    } catch {
+      /* the reply stands on its own */
+    }
   }
 
   const fallback = () =>

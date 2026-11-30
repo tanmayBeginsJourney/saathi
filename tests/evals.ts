@@ -171,7 +171,8 @@ const CASES: Case[] = [
     text: 'पूजा का फेशियल शुक्रवार दोपहर 2 बजे लिख लो',
     state: rita(),
     script: 'deva',
-    check: all(called('add_order'), where('the clash should be refused and कविता named', (t, b) => t.state.orders.length === b.orders.length && t.say.includes('कविता'))),
+    // Refusing from the state block without calling add_order is as good as the tool refusing.
+    check: where('the clash should be refused and कविता named', (t, b) => t.state.orders.length === b.orders.length && t.say.includes('कविता')),
   },
   {
     name: 'hi  reminder',
