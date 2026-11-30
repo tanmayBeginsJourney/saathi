@@ -1,8 +1,9 @@
-// The Hono app: POST /api/turn and GET /api/health. Stateless, no filesystem reads,
+// The Hono app: POST /api/turn, POST /api/speak and GET /api/health. Stateless, no filesystem reads,
 // so the same export runs under Node (server/index.ts) and Vercel.
 import { Hono } from 'hono';
 import type { Health, TurnEvent } from '../shared/types.js';
 import { hasKey, parseTurnRequest, runTurn } from './agent.js';
+import { parseSpeakRequest, speakResponse } from './speak.js';
 
 const NDJSON = {
   'Content-Type': 'application/x-ndjson; charset=utf-8',
@@ -56,6 +57,19 @@ app.post('/api/turn', async (c) => {
     },
   });
   return new Response(stream, { status: 200, headers: NDJSON });
+});
+
+// Saathi's voice: JSON { text, lang } in, audio/mpeg out. 204 means "no voice here, use your own".
+app.post('/api/speak', async (c) => {
+  let raw: unknown = null;
+  try {
+    raw = await c.req.json();
+  } catch {
+    raw = null;
+  }
+  const req = parseSpeakRequest(raw);
+  if (!req) return c.json({ error: 'bad_request' }, 400, { 'Cache-Control': 'no-store' });
+  return speakResponse(req);
 });
 
 export default app;

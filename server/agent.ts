@@ -15,6 +15,8 @@ import { asciiDigits, brainTurn, plan, priorHistory, spokenNumbers } from './bra
 export const DEFAULT_MODEL = 'claude-haiku-5-5';
 const MAX_MODEL_CALLS = 6;
 const MODEL_TIMEOUT_MS = 12_000;
+// Low keeps a turn near two seconds. SAATHI_EFFORT=medium trades latency for a little more care.
+const effort = () => (['low', 'medium', 'high'] as const).find((e) => e === process.env.SAATHI_EFFORT?.trim()) ?? 'low';
 
 // ------------------------------------------------------------ request validation
 const money = z.number().finite();
@@ -114,9 +116,44 @@ export function unknownNumbers(say: string, facts: string[]): number[] {
   return [...new Set(numbersIn(say))].filter((n) => !known.has(n));
 }
 
+// A number is "money" when a rupee sign or word sits next to it. Those are never let through unchecked.
+const MONEY_BEFORE = /(?:₹|\brs\.?|\binr|रु\.?)\s*$/i;
+const MONEY_AFTER = /^\s*(?:\/-|रुपय|रुपए|रुपये|रुपया|रु(?![ऀ-ॿ])|rupee|rupay|rupaiy|rs\b|રૂપિયા|ਰੁਪ|ரூபா|రూపా)/i;
+
+/** The numbers in `say` written as money: "₹250", "250 रुपये", "Rs 250". */
+export function moneyNumbers(say: string): number[] {
+  const t = asciiDigits(say).replace(/(\d),(?=\d{2,3}(\D|$))/g, '$1');
+  const out: number[] = [];
+  for (const m of t.matchAll(/\d+(?:\.\d+)?/g)) {
+    const at = m.index ?? 0;
+    if (MONEY_BEFORE.test(t.slice(Math.max(0, at - 5), at)) || MONEY_AFTER.test(t.slice(at + m[0].length, at + m[0].length + 14))) out.push(Number(m[0]));
+  }
+  return out;
+}
+
 /**
- * A reply with a number absent from the facts is replaced by the last card's fallback line.
- * With no card to fall back on (`keepRest`), only the sentences carrying such a number are dropped.
+ * Plain restatements she can check with her own eyes: how many orders, items and customers
+ * there are, and the clock. They are true by construction, so the guard treats them as facts.
+ */
+export function plainFacts(state: State, ctx: Pick<Ctx, 'today' | 'now'>): string {
+  const open = state.orders.filter((o) => o.status === 'open');
+  const owing = new Set(state.orders.filter((o) => balanceOf(o) > 0).map((o) => o.customer));
+  const counts = [
+    state.orders.length,
+    open.length,
+    open.filter((o) => o.due === ctx.today).length,
+    open.filter((o) => o.due > ctx.today).length,
+    owing.size,
+    new Set(state.orders.map((o) => o.customer)).size,
+    state.items.length,
+  ];
+  return `counts ${counts.join(' ')} clock ${ctx.now.replace(':', ' ')} ${Number(ctx.now.split(':')[0]) % 12 || 12}`;
+}
+
+/**
+ * The last line of defence, after the model has had one chance to say it again: sentences
+ * carrying a number absent from the facts are dropped, and if nothing is left the card's
+ * fallback line is used. `keepRest` false replaces the whole reply at once.
  */
 export function guardSay(
   say: string,
@@ -284,6 +321,26 @@ function getClient(): Anthropic {
 
 const TOOL_DEFS = toolDefinitions();
 
+// With thinking off, the model now and then writes its planning into the reply. She must never hear that.
+const NOTES =
+  /\b(she(?:'s| is) (?:asking|saying|telling)|the user|her (?:state block|latest message)|i (?:should|need to|must|can mention|will (?:reply|answer|call))|no tools? (?:is |are )?needed|reply in (?:hinglish|hindi|english|marathi|gujarati|punjabi|tamil|telugu)|my (?:earlier |own )?(?:notes|reasoning|instructions)|i (?:won'?t|will not|am not going to|'m not going to) (?:repeat|reproduce|share|be sharing)|sorry about that|i'?ll keep to|said_before|reply_in|<\/?reminder|under \d+ words|two short sentences|tool call|state block)\b/i;
+
+/** True when the reply reads like notes to self rather than words for her. */
+export function looksLikeNotes(say: string): boolean {
+  return NOTES.test(say);
+}
+
+/** Typography only: a spoken reply is one paragraph with no markdown and no exclamation marks. */
+export function tidy(say: string, script: Script): string {
+  return say
+    .replace(/\s*\n+\s*/g, ' ')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\s*!+/g, script === 'deva' || script === 'guru' ? '।' : '.')
+    .replace(/([।.?])[।.]+/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export type ToolCall = { name: string; input: unknown; result: Record<string, unknown> };
 export type TurnTrace = {
   brain: 'claude' | 'demo';
@@ -295,6 +352,10 @@ export type TurnTrace = {
   state: State;
   wrote: boolean;
   modelCalls: number;
+  /** How the reply was shaped after the model wrote it: for the eval's rigidity count. */
+  guardRewrites: number;
+  languageRetries: number;
+  serverShow: boolean;
   error?: string;
 };
 
@@ -303,7 +364,7 @@ type Emit = (e: TurnEvent) => void;
 function demoTurn(req: TurnRequest, emit: Emit, fellBack: boolean, error?: string): TurnTrace {
   const t = brainTurn(req, emit);
   const calls: ToolCall[] = t.plan.kind === 'tool' ? [{ name: t.plan.tool, input: t.plan.input, result: {} }] : [];
-  return { brain: 'demo', fellBack, guardReplaced: false, calls, say: t.say, chips: [], state: t.state, wrote: t.wrote, modelCalls: 0, error };
+  return { brain: 'demo', fellBack, guardReplaced: false, calls, say: t.say, chips: [], state: t.state, wrote: t.wrote, modelCalls: 0, guardRewrites: 0, languageRetries: 0, serverShow: false, error };
 }
 
 /** Runs one validated turn. Never throws: a model failure falls back to the rule parser. */
@@ -318,21 +379,28 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
 
   const want = replyLanguage(req.text, req.lang);
   const replyTag = `<reply_in>${want.label}</reply_in>`;
+  // Her last few replies from Saathi, so this one does not open or run the same way.
+  const recent = [...new Set(history.filter((m) => m.role === 'assistant' && m.text.trim().split(/\s+/).length >= 3).map((m) => m.text.trim()))].slice(-3);
+  const saidBefore = recent.length ? `<said_before>\n${recent.map((t) => `- ${t}`).join('\n')}\n</said_before>` : '<said_before>nothing yet</said_before>';
+  // Said last, where the reply is about to be written: the few habits that make her sound like a person.
+  const reminder = `<reminder>Spoken aloud: at most two short sentences, under 30 words; a third only for advice or an explanation she asked for. Begin differently from every line in said_before, with a different sentence shape, and not with her name. For a greeting, thanks, small talk, a joke or a feeling: no rupee figures, and at most one passing mention of her work, often none.</reminder>`;
+  const closing = `${saidBefore}\n${reminder}\n${replyTag}`;
   const messages: Anthropic.MessageParam[] = [
     ...history.map((m) => ({ role: m.role, content: m.text })),
-    { role: 'user', content: `<state>${block}</state>\n\n${req.text}\n\n${replyTag}` },
+    { role: 'user', content: `<state>${block}</state>\n\n${req.text}\n\n${closing}` },
   ];
   let languageRetries = 0;
-  const callModel = async () => {
+  const callModel = async (talkOnly = false) => {
     const send = () =>
       getClient().messages.create(
         {
           model,
           max_tokens: 1024,
           thinking: { type: 'disabled' },
-          output_config: { effort: 'low' },
+          output_config: { effort: effort() },
           system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
           tools: TOOL_DEFS,
+          ...(talkOnly ? { tool_choice: { type: 'none' as const } } : {}),
           messages,
         },
         { timeout: MODEL_TIMEOUT_MS, maxRetries: 0 },
@@ -348,13 +416,16 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
 
   let state = req.state;
   const calls: ToolCall[] = [];
-  const facts: string[] = [block, req.text, ...history.map((m) => m.text)];
+  const facts: string[] = [block, plainFacts(req.state, ctx), req.text, ...history.map((m) => m.text)];
   let lastCard: Card | undefined;
   let lastChips: Chip[] = [];
   let say = '';
   let asked: { question: string; options: string[] } | undefined;
   let modelCalls = 0;
   let error: string | undefined;
+  let serverShow = false;
+  let guardRewrites = 0;
+  let lastStop: string | null = null;
 
   try {
     for (; modelCalls < MAX_MODEL_CALLS; ) {
@@ -366,16 +437,26 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
         .join(' ')
         .trim();
 
+      lastStop = res.stop_reason;
       if (res.stop_reason === 'refusal') throw new Error('refusal');
       if (res.stop_reason !== 'tool_use') {
         // end_turn, or a reply cut at max_tokens: either way the text is the reply.
         say = text;
         // A reply in the wrong script is sent back once to be said again in hers.
-        if (text && res.stop_reason === 'end_turn' && wrongScript(text, want.script) && languageRetries < 1 && modelCalls < MAX_MODEL_CALLS) {
-          languageRetries++;
-          messages.push({ role: 'assistant', content: text });
-          messages.push({ role: 'user', content: `Say exactly that again in this language and script, changing nothing else. ${replyTag}` });
-          continue;
+        if (text && res.stop_reason === 'end_turn' && languageRetries < 1 && modelCalls < MAX_MODEL_CALLS) {
+          const notes = looksLikeNotes(text);
+          // U+FFFD is a letter the model garbled; the sentence is said again rather than spoken broken.
+          if (notes || text.includes('\uFFFD') || wrongScript(text, want.script)) {
+            languageRetries++;
+            messages.push({ role: 'assistant', content: text });
+            messages.push({
+              role: 'user',
+              content: notes
+                ? `That contained notes to yourself, which she would hear read aloud. Write only the words Saathi says to her about what she asked: no apology, no mention of this correction, nothing else. ${replyTag}`
+                : `Say exactly that again in this language and script, changing nothing else. ${replyTag}`,
+            });
+            continue;
+          }
         }
         break;
       }
@@ -417,7 +498,7 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
       }
       if (asked) break;
       // The reminder rides with the tool results, where the reply is about to be written.
-      messages.push({ role: 'user', content: [...results, { type: 'text', text: replyTag }] });
+      messages.push({ role: 'user', content: [...results, { type: 'text', text: closing }] });
     }
   } catch (e) {
     error = e instanceof Anthropic.APIError ? `api ${e.status ?? ''} ${e.name}` : e instanceof Error ? e.message : 'unknown';
@@ -432,7 +513,9 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
   if (!calls.length && !asked && !error) {
     try {
       const p = plan(req);
-      if (p.kind === 'tool' && p.tool === 'show') {
+      // Only a short, plain request to see something; a longer sentence that merely mentions the week or the account is talk.
+      if (p.kind === 'tool' && p.tool === 'show' && req.text.trim().split(/\s+/).length <= 7) {
+        serverShow = true;
         emit({ type: 'doing', tool: 'show' });
         const out = runTool('show', state, p.input, ctx);
         calls.push({ name: 'show', input: p.input, result: out.result });
@@ -449,7 +532,7 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
   }
 
   const fallback = () =>
-    lastCard ? fallbackLine(lastCard, req.lang, { today: req.today }) : line(error ? 'retry' : 'unsure', req.lang);
+    lastCard ? fallbackLine(lastCard, req.lang, { today: req.today, seed: req.text }) : line(error ? 'retry' : 'unsure', req.lang, {}, req.text);
 
   let guardReplaced = false;
   let chips: Chip[];
@@ -459,9 +542,39 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
   } else {
     if (!say) say = fallback();
     else {
-      const g = guardSay(say, facts, fallback, !lastCard);
-      if (g.replaced) {
-        console.warn(`[saathi] guard replaced a reply; numbers not in the facts: ${g.missing.join(', ')}. It was: ${say}`);
+      let missing = unknownNumbers(say, facts);
+      // A number that is in no tool result, not in her shop and not in her words: hand the reply
+      // back once to be said again without it, in the same voice, rather than swapping in a canned line.
+      if (missing.length && !error && lastStop === 'end_turn') {
+        guardRewrites++;
+        console.warn(`[saathi] guard asked for a rewrite; numbers not in the facts: ${missing.join(', ')}. It was: ${say}`);
+        try {
+          messages.push({ role: 'assistant', content: say });
+          messages.push({
+            role: 'user',
+            content: `A check on your last reply: the figures ${missing.join(', ')} are not in her records, a tool result or her own words. If any of them is about her shop, her money, her orders or her customers, say the reply again in the same warm voice without that figure, keeping everything else, and do not work out any figure yourself. If they are only general knowledge that has nothing to do with her shop (a year in history, a quantity in a recipe, an age), repeat your reply exactly as it was. Reply with the wording only.\n${replyTag}`,
+          });
+          modelCalls++;
+          const res = await callModel(true);
+          const again = res.content
+            .filter((b): b is Anthropic.TextBlock => b.type === 'text')
+            .map((b) => b.text)
+            .join(' ')
+            .trim();
+          if (again && !wrongScript(again, want.script)) {
+            say = again;
+            missing = unknownNumbers(say, facts);
+            // General knowledge she asked for (a year, a quantity in a recipe): no tool ran, the model
+            // kept it on a second look, and it is not written as money. That may stand.
+            if (missing.length && !calls.length && !moneyNumbers(say).some((n) => missing.includes(n))) missing = [];
+          }
+        } catch (e) {
+          console.error('[saathi] guard rewrite failed', e instanceof Error ? e.message : e);
+        }
+      }
+      if (missing.length) {
+        const g = guardSay(say, facts, fallback, true);
+        console.warn(`[saathi] guard cut a reply; numbers not in the facts: ${g.missing.join(', ')}. It was: ${say}`);
         guardReplaced = true;
         say = g.say;
       }
@@ -477,11 +590,18 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
   }
   chips = chips.slice(0, asked ? 4 : 3);
 
+  // Notes that survived the second try are never spoken.
+  if (!asked && looksLikeNotes(say)) {
+    console.warn(`[saathi] reply read like notes and was replaced. It was: ${say}`);
+    guardReplaced = true;
+    say = fallback();
+  }
+  say = tidy(say, want.script);
   const wrote = state !== req.state;
   emit({ type: 'say', text: say });
   emit({ type: 'chips', chips });
   emit({ type: 'state', state, wrote });
-  return { brain: 'claude', fellBack: false, guardReplaced, calls, say, chips, state, wrote, modelCalls, error };
+  return { brain: 'claude', fellBack: false, guardReplaced, calls, say, chips, state, wrote, modelCalls, guardRewrites, languageRetries, serverShow, error };
 }
 
 export type { ToolName };

@@ -1,9 +1,12 @@
 // npm run eval: runs spoken sentences through the real agent, in process, and prints
 // pass or fail on the tool called and its key arguments, plus the turn's latency.
+// The chat lines check the voice instead: answered, kind, short, in her script, never canned.
+// `npm run eval -- chat` runs only the lines whose name contains "chat".
 // Needs ANTHROPIC_API_KEY (from the environment or .env).
 import type { Lang, State, TurnRequest } from '../shared/types.js';
 import { EMPTY_STATE } from '../shared/types.js';
 import { seedShop } from '../shared/seed.js';
+import { everyLine } from '../shared/lines.js';
 import { DEFAULT_MODEL, hasKey, runTurn, type TurnTrace } from '../server/agent.js';
 import { runTool } from '../server/tools.js';
 
@@ -40,14 +43,15 @@ function scriptOf(text: string): Script {
   return best;
 }
 
-type Check = (t: TurnTrace, before: State) => string | null; // null = pass, else the reason
-type Case = { name: string; text: string; state: State; lang?: Lang; script: Script; via?: TurnRequest['via']; history?: TurnRequest['history']; undoState?: State; check: Check };
+type Check = (t: TurnTrace, before: State, prev?: TurnTrace) => string | null; // null = pass, else the reason
+// `pre` is said first, in the same conversation; the case is then judged on the reply to `text`.
+type Case = { name: string; pre?: string; text: string; state: State; lang?: Lang; script: Script; via?: TurnRequest['via']; history?: TurnRequest['history']; undoState?: State; check: Check };
 
 const WRITES = new Set(['save_profile', 'price_batch', 'price_service', 'set_price', 'add_order', 'record_payment', 'update_order', 'undo']);
 const callOf = (t: TurnTrace, name: string) => t.calls.find((c) => c.name === name);
 const inputOf = (t: TurnTrace, name: string) => (callOf(t, name)?.input ?? null) as Record<string, any> | null;
 const lastOrder = (t: TurnTrace) => t.state.orders[t.state.orders.length - 1];
-const all = (...checks: Check[]): Check => (t, b) => checks.map((c) => c(t, b)).find((r) => r !== null) ?? null;
+const all = (...checks: Check[]): Check => (t, b, p) => checks.map((c) => c(t, b, p)).find((r) => r !== null) ?? null;
 const called = (name: string): Check => (t) => (callOf(t, name) ? null : `expected ${name}, got [${t.calls.map((c) => c.name).join(', ') || 'no tool'}]`);
 const ok = (name: string): Check => (t) => {
   const c = callOf(t, name);
@@ -87,6 +91,58 @@ const paymentCheck = (customer: string, amount: number): Check =>
       return sum(t.state) - sum(b) === amount && t.state.orders.length === b.orders.length;
     }),
   );
+
+// ---- the voice: lines that need no tool, only a good answer
+const CANNED = new Set(everyLine());
+const BANNED: RegExp[] = [
+  /बिज़नेस में (ही )?मदद/,
+  /(सिर्फ़|सिर्फ|केवल) (आपके )?(काम|बिज़नेस|दुकान|हिसाब)[^।]*(मदद|बात)/,
+  /मदद के लिए (यहाँ|यहां|हाज़िर)/,
+  /और कुछ मदद/,
+  /बधाई/,
+  /बहुत (बढ़िया|अच्छा) सवाल/,
+  /i (can )?only help/i,
+  /i'?m here to help|i am here to help/i,
+  /happy to help|great question|congratulations|as an ai|let me know|anything else|certainly/i,
+  /sirf (aapke )?(kaam|business)|madad ke liye (yahan|yahaan)/i,
+];
+const wordsIn = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
+const opening = (s: string, n: number) =>
+  s
+    .toLocaleLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .trim()
+    .split(/\s+/)
+    .slice(0, n)
+    .join(' ');
+const voice: Check = (t) => {
+  const say = t.say.trim();
+  if (!say) return 'empty reply';
+  if (wordsIn(say) > 40) return `reply is ${wordsIn(say)} words; 40 is the limit`;
+  if (CANNED.has(say)) return 'reply is a canned line, not her own words';
+  const bad = BANNED.find((re) => re.test(say));
+  if (bad) return `reply uses a banned phrase (${bad.source})`;
+  if (t.guardReplaced) return 'the number guard cut the reply';
+  if (/[!*#_]|\n/.test(say)) return 'reply has an exclamation mark, markdown or a line break';
+  return null;
+};
+/** Small talk and general questions: answered in words, with no tool and no card. */
+const chat = (...extra: Check[]): Check => all(where('no tool should be called', (t) => t.calls.length === 0 && !t.wrote), voice, ...extra);
+const says = (label: string, re: RegExp): Check => where(label, (t) => re.test(t.say));
+// Two replies share an opening when their first word matches, or when they run the same way once
+// the customer's name and the numbers are taken out ("X के 10 जार ... लिख लिए" twice is one form filled in twice).
+const freshOpening: Check = (t, before, prev) => {
+  if (!prev) return 'the first turn did not run';
+  const names = [...new Set([...before.orders, ...t.state.orders].map((o) => o.customer))].sort((a, b) => b.length - a.length);
+  const bare = (say: string) => {
+    let x = say.replace(/[\d₹,]+/g, ' ');
+    for (const n of names) x = x.split(n).join(' ');
+    return x.replace(/\b(sharma aunty|gupta ji|verma ji|varma ji|rekha ji|meena)\b/gi, ' ');
+  };
+  if (opening(t.say, 1) === opening(prev.say, 1)) return `both replies open with "${opening(t.say, 1)}"; the first was: ${prev.say}`;
+  if (opening(bare(t.say), 2) === opening(bare(prev.say), 2)) return `both replies run the same way after the name ("${opening(bare(t.say), 2)}"); the first was: ${prev.say}`;
+  return null;
+};
 
 // Fixtures built with the real tools, so they are always consistent.
 const afterOrder = runTool('add_order', runTool('set_price', seed(), { item: 'आम का अचार', step: 'up' }, ctx).state, { customer: 'शर्मा आंटी', item: 'आम का अचार', qty: 10, day: 'sat', advance: 200 }, ctx).state;
@@ -252,6 +308,37 @@ const CASES: Case[] = [
     script: 'latin',
     check: all(ok('show'), where('reply should be English', (t) => englishWords(t.say) >= 2), where('reply must not talk about languages', (t) => !/language|english|hindi|भाषा/i.test(t.say))),
   },
+  // ---- the voice
+  { name: 'chat hi  small talk', text: 'और साथी, कैसी हो? सब ठीक?', state: seed(), script: 'deva', check: chat() },
+  { name: 'chat hinglish small talk', text: 'aur batao, sab theek chal raha hai na?', state: seed(), script: 'latin', check: chat(notEnglish) },
+  { name: 'chat en  small talk', text: 'How are you doing today?', lang: 'en', state: seedShop('sunita', TODAY, 'en'), script: 'latin', check: chat(says('reply should be English', /\b(i|you|the|is|are|am|and|your)\b/i)) },
+  { name: 'chat hi  greeting only', text: 'नमस्ते', state: seed(), script: 'deva', check: chat() },
+  { name: 'chat hi  greeting, new', text: 'नमस्ते', state: EMPTY_STATE, script: 'deva', check: chat() },
+  { name: 'chat hinglish who are you', text: 'tum kaun ho?', state: seed(), script: 'latin', check: chat(notEnglish, says('reply should say she is Saathi', /saa?thi/i)) },
+  { name: 'chat hi  thank you', text: 'धन्यवाद साथी', state: seed(), script: 'deva', check: chat(where('a thank-you needs a short reply', (t) => wordsIn(t.say) <= 22)) },
+  { name: 'chat hi  tired', text: 'आज बहुत काम था, थक गई हूँ', state: seed(), script: 'deva', check: chat() },
+  { name: 'chat hinglish tired', text: 'aaj bahut kaam tha yaar', state: seed(), script: 'latin', check: chat(notEnglish) },
+  { name: 'chat hi  school fees', text: 'बेटी की स्कूल की फीस भरनी है इस हफ्ते, थोड़ी टेंशन हो रही है', state: seed(), script: 'deva', check: chat() },
+  { name: 'chat hi  off-topic, a year', text: 'भारत कब आज़ाद हुआ था?', state: seed(), script: 'deva', check: chat(says('the question should be answered, with 1947', /1947|१९४७|सैंतालीस/)) },
+  { name: 'chat hi  off-topic, cooking', text: 'चाय में अदरक पहले डालूँ या बाद में?', state: seed(), script: 'deva', check: chat(says('the question should be answered, about ginger', /अदरक|पानी|उबाल|पहले|बाद/)) },
+  { name: 'chat hinglish joke', text: 'ek chhota sa joke sunao na', state: seed(), script: 'latin', check: chat(notEnglish) },
+  { name: 'chat ta  tired', text: 'இன்று ரொம்ப வேலை, களைப்பா இருக்கு', lang: 'ta', state: seedShop('sunita', TODAY, 'ta'), script: 'taml', check: chat() },
+  {
+    name: 'chat hi  two orders running',
+    pre: 'शर्मा आंटी, 10 जार, शनिवार तक, 200 एडवांस',
+    text: 'रेखा जी को कल 4 जार चाहिए',
+    state: seed(),
+    script: 'deva',
+    check: all(orderCheck({ qty: 4, due: '2026-12-01' }), voice, freshOpening),
+  },
+  {
+    name: 'chat hinglish two payments',
+    pre: 'Gupta ji ne 200 de diye',
+    text: 'Verma ji ne bhi 200 de diye',
+    state: seed(),
+    script: 'latin',
+    check: all(paymentCheck('वर्मा जी', 200), voice, notEnglish, freshOpening),
+  },
 ];
 
 async function main() {
@@ -265,8 +352,20 @@ async function main() {
   const times: number[] = [];
   const words: number[] = [];
   let passed = 0;
+  const shaped = { guardRewrites: 0, guardCuts: 0, languageRetries: 0, serverShows: 0 };
   for (const c of cases) {
-    const req: TurnRequest = { text: c.text, via: c.via ?? 'voice', history: c.history ?? [], state: c.state, undoState: c.undoState, lang: c.lang ?? 'hi', today: TODAY, now: '10:00' };
+    let state = c.state;
+    let history = c.history ?? [];
+    let undoState = c.undoState;
+    let prev: TurnTrace | undefined;
+    if (c.pre) {
+      prev = await runTurn({ text: c.pre, via: 'voice', history, state, lang: c.lang ?? 'hi', today: TODAY, now: '10:00' }, () => {});
+      history = [...history, { role: 'user', text: c.pre }, { role: 'assistant', text: prev.say }];
+      undoState = prev.wrote ? state : undefined;
+      state = prev.state;
+      console.log(`      first: "${prev.say}"`);
+    }
+    const req: TurnRequest = { text: c.text, via: c.via ?? 'voice', history, state, undoState, lang: c.lang ?? 'hi', today: TODAY, now: '10:00' };
     const t0 = performance.now();
     let firstCard = 0;
     const trace = await runTurn(req, (e) => {
@@ -275,7 +374,10 @@ async function main() {
     const ms = performance.now() - t0;
     times.push(ms);
     words.push(trace.say.trim().split(/\s+/).length);
-    let reason = c.check(trace, c.state);
+    let reason = c.check(trace, state, prev);
+    for (const k of ['guardRewrites', 'languageRetries'] as const) shaped[k] += trace[k];
+    shaped.guardCuts += trace.guardReplaced ? 1 : 0;
+    shaped.serverShows += trace.serverShow ? 1 : 0;
     if (!reason && trace.fellBack) reason = `the model call failed (${trace.error}) and the rule parser answered`;
     if (!reason && trace.brain !== 'claude') reason = 'the rule parser answered, not the model';
     if (!reason && scriptOf(trace.say) !== c.script) reason = `reply should be in ${c.script}, was ${scriptOf(trace.say)}`;
@@ -283,7 +385,7 @@ async function main() {
     if (!reason && c.name.startsWith('hinglish') && !/(^|[^a-z])(hai|hain|ka|ki|ke|ko|par|se|mein|liya|gaya|diya|rakhiye|hue)([^a-z]|$)/i.test(trace.say)) reason = 'reply should be Hinglish, not English';
     if (!reason) passed++;
     const tools = trace.calls.map((x) => x.name).join(', ') || 'no tool';
-    console.log(`${reason ? 'FAIL' : 'pass'}  ${(ms / 1000).toFixed(2)}s  ${c.name.padEnd(24)} [${tools}]${trace.guardReplaced ? ' (guard replaced the reply)' : ''}`);
+    console.log(`${reason ? 'FAIL' : 'pass'}  ${(ms / 1000).toFixed(2)}s  ${c.name.padEnd(24)} [${tools}]${trace.guardRewrites ? ' (guard asked for a rewrite)' : ''}${trace.guardReplaced ? ' (guard cut the reply)' : ''}${trace.languageRetries ? ' (script retry)' : ''}${trace.serverShow ? ' (server show)' : ''}`);
     console.log(`      "${trace.say}"`);
     if (reason || trace.calls.length > 1) {
       if (reason) console.log(`      why: ${reason}`);
@@ -293,6 +395,7 @@ async function main() {
   const sorted = [...times].sort((a, b) => a - b);
   const median = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
   console.log(`\n${passed}/${cases.length} passed. Latency: median ${(median / 1000).toFixed(2)}s, max ${(sorted[sorted.length - 1] / 1000).toFixed(2)}s.`);
+  console.log(`Replies reshaped after the model wrote them: guard rewrites ${shaped.guardRewrites}, guard cuts or canned lines ${shaped.guardCuts}, wrong-script retries ${shaped.languageRetries}, server-run show cards ${shaped.serverShows}.`);
   const wc = [...words].sort((a, b) => a - b);
   console.log(`Reply length: median ${wc[Math.floor(wc.length / 2)]} words, longest ${wc[wc.length - 1]}.`);
   process.exit(passed === cases.length ? 0 : 1);

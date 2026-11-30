@@ -1,5 +1,6 @@
 // The no-key rule parser. It understands the demo path in Hindi (Devanagari or Latin)
-// and English, calls the same tools as the agent, and replies with the card's fallback line.
+// and English, calls the same tools as the agent, and replies with the card's line in her
+// language. Lines have variants picked by a hash of her words, so it does not repeat itself.
 import type { Chip, State, ToolName, TurnEvent, TurnRequest } from '../shared/types.js';
 import { chip, chipKeyOf, fallbackLine, isLine, line, type ChipKey, type LineKey } from '../shared/lines.js';
 import { customersCard } from '../shared/select.js';
@@ -189,6 +190,11 @@ const OWED = set('बाकी बकाया उधार baki baaki bakaya ud
 const LISTW = set('सूची लिस्ट कार्ड list card suchi');
 const WEEK = set('हफ्ता हफ्ते सप्ताह hafta hafte week');
 const WORKW = set('काम kaam work ऑर्डर आर्डर order orders');
+// Small talk the parser can answer without a model: a greeting, thanks, who are you, a tired remark.
+const HELLO = set('नमस्ते नमस्कार हेलो हैलो हाय प्रणाम राम जी साथी hello hi hey namaste namaskar namaskaar pranam ram ji saathi sathi good morning evening வணக்கம் నమస్తే નમસ્તે ਸਤ ਸ੍ਰੀ ਅਕਾਲ ਨਮਸਤੇ sat sri akal');
+const THANKS = /धन्यवाद|शुक्रिया|थैंक|आभार|thank|dhanyavad|dhanyawad|shukriya|நன்றி|ధన్యవాద|థాంక్స్|આભાર|ਧੰਨਵਾਦ|ਸ਼ੁਕਰੀਆ/i;
+const WHO_ARE_YOU = /(तुम|आप|तू)\s+(कौन|क्या)\s+(हो|है|हैं)|तुम्हारा नाम|आपका नाम क्या|(tum|aap|tu)\s+kaun\s+(ho|hai|hain)|who\s+are\s+you|what\s+are\s+you|your\s+name|(तू|तुम्ही)\s+कोण|તમે કોણ|ਤੁਸੀਂ ਕੌਣ|நீங்கள் யார்|நீ யார்|మీరు ఎవరు|నువ్వు ఎవరు/i;
+const TIRED = /थक|थकान|बहुत काम|thak|bahut kaam|bohot kaam|tired|exhausted|worn out|long day|दमले|दमली|થાકી|થાક|ਥੱਕ|களைப்ப|சோர்வ|అలసి/i;
 const PACK = /जार|डिब्ब|डब्ब|पैकेट|पैकिंग|थैली|बॉक्स|बाक्स|बोतल|शीशी|लेबल|jar|box|packet|packing|dabba|dabbe|thaili|bottle|pouch|label/;
 const SERVICE = /मेहंदी|मेंहदी|पार्लर|सिलाई|सिलती|टेलर|दर्जी|ब्यूटी|mehndi|mehendi|parlour|parlor|tailor|stitch|silai|salon|beauty|henna/;
 const UNIT_ALIAS: Record<string, string> = { jar: 'जार', jars: 'जार', dabba: 'डिब्बा', dabbe: 'डिब्बा', packet: 'पैकेट', packets: 'पैकेट', box: 'बॉक्स', boxes: 'बॉक्स', piece: 'पीस', pieces: 'पीस' };
@@ -476,6 +482,13 @@ export function plan(req: Pick<TurnRequest, 'text' | 'state' | 'history' | 'lang
     const p = pendingCost(req as TurnRequest);
     if (p) return p;
   }
+  // 2b. Small talk: answered kindly, never with "I did not understand".
+  if (!nums.length) {
+    if (WHO_ARE_YOU.test(text)) return say('whoami');
+    if (THANKS.test(text) && toks.length <= 6) return say('thanks', ['today', 'month_account']);
+    if (TIRED.test(norm(text)) && toks.length <= 10) return say('tired', ['today', 'who_owes']);
+    if (state.profile && toks.length <= 4 && toks.every((t) => HELLO.has(t.n)) && toks.some((t) => !/^(जी|ji|साथी|saathi|sathi)$/.test(t.n))) return say('hello');
+  }
   // 3. Yes and no.
   if (toks.length <= 3 && toks.every((t) => YES.has(t.n))) return say('ok');
   if (toks.length <= 3 && toks.every((t) => NO.has(t.n) || YES.has(t.n)) && toks.some((t) => NO.has(t.n))) return say('no_change');
@@ -549,8 +562,10 @@ export function brainTurn(req: TurnRequest, emit: (e: TurnEvent) => void): Brain
     p = { kind: 'say', line: 'retry', chips: [] };
   }
   const chipsOf = (keys: ChipKey[]): Chip[] => keys.slice(0, 3).map((k) => chip(k, req.lang));
+  // Her words pick the wording; the turn number shifts it, so saying the same thing twice is not answered twice the same.
+  const seed = `${req.text.trim()}|${req.history.length}`;
   if (p.kind === 'say') {
-    const say = line(p.line, req.lang, p.vars);
+    const say = line(p.line, req.lang, p.vars, seed);
     emit({ type: 'say', text: say });
     emit({ type: 'chips', chips: chipsOf(p.chips) });
     emit({ type: 'state', state: req.state, wrote: false });
@@ -561,16 +576,16 @@ export function brainTurn(req: TurnRequest, emit: (e: TurnEvent) => void): Brain
   let say: string;
   let chips: Chip[];
   if (out.result.error !== undefined || !out.card) {
-    say = out.errorLine ?? line('unsure', req.lang);
+    say = out.errorLine ?? line('unsure', req.lang, {}, seed);
     chips = chipsOf(HELP_CHIPS);
   } else {
     emit({ type: 'card', card: out.card, tool: p.tool });
     say =
       p.tool === 'save_profile'
-        ? line('welcome', req.lang, { name: out.state.profile?.name ?? '' })
+        ? line('welcome', req.lang, { name: out.state.profile?.name ?? '' }, seed)
         : p.tool === 'undo'
-          ? line('undone', req.lang)
-          : fallbackLine(out.card, req.lang, { today: req.today });
+          ? line('undone', req.lang, {}, seed)
+          : fallbackLine(out.card, req.lang, { today: req.today, seed });
     chips = (out.chips ?? []).slice(0, 3);
   }
   const wrote = out.state !== req.state;
