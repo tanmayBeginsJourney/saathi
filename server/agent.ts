@@ -73,6 +73,16 @@ const stateSchema = z.object({
   nextOrderId: z.number().int().positive(),
 });
 
+// A picture she attached: base64 without the data: prefix, capped at about 2.5 MB of text.
+export const photoSchema = z.object({
+  mime: z.enum(['image/jpeg', 'image/png', 'image/webp']),
+  data: z
+    .string()
+    .min(16)
+    .max(2_500_000)
+    .regex(/^[A-Za-z0-9+/]+=*$/),
+});
+
 export const turnRequestSchema = z.object({
   text: z.string().trim().min(1).max(2000),
   via: z.enum(['voice', 'chip', 'typed']).catch('typed'),
@@ -82,6 +92,11 @@ export const turnRequestSchema = z.object({
     .transform((h) => h.slice(-12)),
   state: stateSchema,
   undoState: stateSchema.nullish().transform((s) => s ?? undefined),
+  // A photo that is not valid is dropped, not a reason to refuse her words.
+  photo: photoSchema
+    .nullish()
+    .catch(undefined)
+    .transform((p) => p ?? undefined),
   lang: z.enum(LANGS as [string, ...string[]]).catch('hi') as unknown as z.ZodType<TurnRequest['lang']>,
   today: z.string().refine(isIsoDay),
   now: z
@@ -387,7 +402,16 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
   const closing = `${saidBefore}\n${reminder}\n${replyTag}`;
   const messages: Anthropic.MessageParam[] = [
     ...history.map((m) => ({ role: m.role, content: m.text })),
-    { role: 'user', content: `<state>${block}</state>\n\n${req.text}\n\n${closing}` },
+    {
+      role: 'user',
+      content: req.photo
+        ? [
+            { type: 'text', text: `<state>${block}</state>\n\nShe attached this photo, then spoke:` },
+            { type: 'image', source: { type: 'base64', media_type: req.photo.mime, data: req.photo.data } },
+            { type: 'text', text: `${req.text}\n\n${closing}` },
+          ]
+        : `<state>${block}</state>\n\n${req.text}\n\n${closing}`,
+    },
   ];
   let languageRetries = 0;
   const callModel = async (talkOnly = false) => {
@@ -514,7 +538,7 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
     try {
       const p = plan(req);
       // Only a short, plain request to see something; a longer sentence that merely mentions the week or the account is talk.
-      if (p.kind === 'tool' && p.tool === 'show' && req.text.trim().split(/\s+/).length <= 7) {
+      if (p.kind === 'tool' && p.tool === 'show' && !req.photo && req.text.trim().split(/\s+/).length <= 7) {
         serverShow = true;
         emit({ type: 'doing', tool: 'show' });
         const out = runTool('show', state, p.input, ctx);

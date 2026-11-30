@@ -63,6 +63,8 @@ Languages: Hindi, Hinglish, English, Marathi, Gujarati, Punjabi, Tamil, Telugu.
 | Voice | ElevenLabs when `ELEVENLABS_API_KEY` is set; otherwise the browser's speech synthesis. |
 | Demo shops | Sunita's and Rita's shops load in the app's language: names, items and units are in that script, amounts are the same. |
 | Poster | Drawn in the browser. Shared through the system share sheet, or downloaded. |
+| Poster photo | With `OPENROUTER_API_KEY` or `GEMINI_API_KEY` set, `POST /api/poster-image` asks an image model (`SAATHI_IMAGE_MODEL`) for a clean product photo, from her own photo when she attached one. Without a key it answers 204 and the poster has no photo. |
+| Photos | She can attach a photo and then speak ("इसका पोस्टर बनाओ", "ये ऑर्डर लिख लो"). With an Anthropic key Claude sees the photo; without one it is ignored. |
 | WhatsApp | Opens WhatsApp with the message ready. Saathi does not send anything itself. |
 | UPI IDs in the demo shops | Made up. Set your own in the menu. |
 
@@ -72,7 +74,7 @@ One Node service. The browser holds the shop's state and sends it with each mess
 
 ```
 shared/    types (the contract), pricing, dates, selectors, text, demo shops
-server/    app.ts (routes), agent.ts (Claude tool loop), tools.ts, brain.ts (no-key parser), prompt.ts, speak.ts (voice)
+server/    app.ts (routes), agent.ts (Claude tool loop), tools.ts, brain.ts (no-key parser), prompt.ts, speak.ts (voice), image.ts (poster photo)
 web/src/   App, store, voice (Flow, mic, speech), kolam (the mark), poster, cards/
 api/       entry points for Vercel
 tests/     unit tests, and evals.ts for the real model

@@ -110,10 +110,17 @@ export type TurnRequest = {
   history: { role: 'user' | 'assistant'; text: string }[]; // last 12, text only
   state: State;
   undoState?: State; // state before the last turn that wrote
+  photo?: Photo; // a picture she attached before speaking; the model sees it this turn
   lang: Lang;
   today: string; // browser-local YYYY-MM-DD
   now: string; // browser-local HH:MM
 };
+
+// A downscaled JPEG, base64 without the data: prefix. Longest side 1024 px.
+export type Photo = { mime: 'image/jpeg' | 'image/png' | 'image/webp'; data: string };
+
+// POST /api/poster-image: returns { mime, data } for the poster's photo area, or 204 when no image key is set.
+export type PosterImageRequest = { item: string; work?: string; photo?: Photo };
 
 // Names of the tools. `doing` events and `did` keys use these.
 export type ToolName =

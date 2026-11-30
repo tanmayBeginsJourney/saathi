@@ -5,6 +5,7 @@ import { seedShop } from '../shared/seed.js';
 import { allLines, indianNumber, line } from '../shared/lines.js';
 import { LANGS, type Lang, type TurnRequest } from '../shared/types.js';
 import { brainTurn } from '../server/brain.js';
+import { parseTurnRequest, runTurn } from '../server/agent.js';
 
 describe('speakable', () => {
   it('says rupees in the language of the reply', () => {
@@ -90,6 +91,37 @@ describe('POST /api/speak', () => {
     );
     const res = await post({ text: 'यह नहीं चलेगा', lang: 'hi' });
     expect(res.status).toBe(204);
+  });
+});
+
+describe('a photo with her words, and the poster photo route', () => {
+  const TODAY = '2026-11-30';
+  const body = { text: 'इसका पोस्टर बनाओ', via: 'voice', history: [], state: seedShop('sunita', TODAY), lang: 'hi', today: TODAY, now: '10:00' };
+  it('accepts a photo, and drops one that is not valid instead of refusing the turn', () => {
+    expect(parseTurnRequest({ ...body, photo: { mime: 'image/jpeg', data: 'A'.repeat(64) } })?.photo).toEqual({ mime: 'image/jpeg', data: 'A'.repeat(64) });
+    expect(parseTurnRequest({ ...body, photo: { mime: 'image/gif', data: 'A'.repeat(64) } })).toMatchObject({ text: body.text, photo: undefined });
+    expect(parseTurnRequest({ ...body, photo: { mime: 'image/jpeg', data: 'A'.repeat(2_500_001) } })?.photo).toBeUndefined();
+    expect(parseTurnRequest({ ...body, photo: { mime: 'image/jpeg', data: 'data:image/jpeg;base64,AAAA' } })?.photo).toBeUndefined();
+    expect(parseTurnRequest(body)?.photo).toBeUndefined();
+  });
+  it('ignores the photo in no-key mode', async () => {
+    const req = parseTurnRequest({ ...body, photo: { mime: 'image/jpeg', data: 'A'.repeat(64) } })!;
+    const t = await runTurn(req, () => {}, { forceDemo: true });
+    expect(t.calls[0]).toMatchObject({ name: 'make_poster' });
+  });
+  it('answers 204 for a poster photo when no image key is set, and 400 for a bad request', async () => {
+    const keys = { o: process.env.OPENROUTER_API_KEY, g: process.env.GEMINI_API_KEY };
+    delete process.env.OPENROUTER_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    const post = (b: unknown) => app.fetch(new Request('http://x/api/poster-image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }));
+    try {
+      expect((await post({ item: 'आम का अचार', work: 'अचार' })).status).toBe(204);
+      expect((await post({ work: 'अचार' })).status).toBe(400);
+      expect((await post({ item: 'x', photo: { mime: 'text/html', data: 'AAAA' } })).status).toBe(400);
+    } finally {
+      if (keys.o !== undefined) process.env.OPENROUTER_API_KEY = keys.o;
+      if (keys.g !== undefined) process.env.GEMINI_API_KEY = keys.g;
+    }
   });
 });
 

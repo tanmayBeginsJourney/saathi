@@ -3,7 +3,8 @@
 // The chat lines check the voice instead: answered, kind, short, in her script, never canned.
 // `npm run eval -- chat` runs only the lines whose name contains "chat".
 // Needs ANTHROPIC_API_KEY (from the environment or .env).
-import type { Lang, State, TurnRequest } from '../shared/types.js';
+import { readFileSync } from 'node:fs';
+import type { Lang, Photo, State, TurnRequest } from '../shared/types.js';
 import { EMPTY_STATE } from '../shared/types.js';
 import { seedShop } from '../shared/seed.js';
 import { everyLine } from '../shared/lines.js';
@@ -45,7 +46,7 @@ function scriptOf(text: string): Script {
 
 type Check = (t: TurnTrace, before: State, prev?: TurnTrace) => string | null; // null = pass, else the reason
 // `pre` is said first, in the same conversation; the case is then judged on the reply to `text`.
-type Case = { name: string; pre?: string; text: string; state: State; lang?: Lang; script: Script; via?: TurnRequest['via']; history?: TurnRequest['history']; undoState?: State; check: Check };
+type Case = { name: string; pre?: string; photo?: Photo; text: string; state: State; lang?: Lang; script: Script; via?: TurnRequest['via']; history?: TurnRequest['history']; undoState?: State; check: Check };
 
 const WRITES = new Set(['save_profile', 'price_batch', 'price_service', 'set_price', 'add_order', 'record_payment', 'update_order', 'undo']);
 const callOf = (t: TurnTrace, name: string) => t.calls.find((c) => c.name === name);
@@ -91,6 +92,9 @@ const paymentCheck = (customer: string, amount: number): Check =>
       return sum(t.state) - sum(b) === amount && t.state.orders.length === b.orders.length;
     }),
   );
+
+// Small rendered test pictures: a typed Hindi order note, and a plain orange jar shape.
+const picture = (file: string): Photo => ({ mime: 'image/jpeg', data: readFileSync(new URL(`./fixtures/${file}`, import.meta.url)).toString('base64') });
 
 // ---- the voice: lines that need no tool, only a good answer
 const CANNED = new Set(everyLine());
@@ -339,6 +343,9 @@ const CASES: Case[] = [
     script: 'latin',
     check: all(paymentCheck('वर्मा जी', 200), voice, notEnglish, freshOpening),
   },
+  // ---- a photo, then her words
+  { name: 'photo hi  order note', photo: picture('order-note.jpg'), text: 'ये ऑर्डर लिख लो', state: seed(), script: 'deva', check: all(orderCheck({ qty: 6, due: '2026-12-04', paid: 100, customer: /रेखा/ }), voice) },
+  { name: 'photo hi  poster of this', photo: picture('jar.jpg'), text: 'इसका पोस्टर बनाओ', state: seed(), script: 'deva', check: all(ok('make_poster'), noAsk, voice, where('nothing should be written', (t) => !t.wrote)) },
 ];
 
 async function main() {
@@ -365,7 +372,7 @@ async function main() {
       state = prev.state;
       console.log(`      first: "${prev.say}"`);
     }
-    const req: TurnRequest = { text: c.text, via: c.via ?? 'voice', history, state, undoState, lang: c.lang ?? 'hi', today: TODAY, now: '10:00' };
+    const req: TurnRequest = { text: c.text, via: c.via ?? 'voice', history, state, undoState, photo: c.photo, lang: c.lang ?? 'hi', today: TODAY, now: '10:00' };
     const t0 = performance.now();
     let firstCard = 0;
     const trace = await runTurn(req, (e) => {
