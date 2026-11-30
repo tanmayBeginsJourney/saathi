@@ -753,6 +753,7 @@ export function App() {
               <i ref={bar} style={{ '--p': 0 } as CSSProperties} />
             </div>
           ) : null}
+          {st.brain === 'demo' && home ? <p className="label demo-note">{s.demo}</p> : null}
           {live?.kind === 'count' || (flow && home) ? (
             <p className="flow-tag">
               <span className="flow-bars" aria-hidden="true">

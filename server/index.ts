@@ -12,6 +12,11 @@ try {
   /* no .env file: demo mode unless the key is in the environment */
 }
 
+// A key left as its .env.example placeholder counts as not set, so a copied example file still starts in demo mode.
+for (const name of ['ANTHROPIC_API_KEY', 'ELEVENLABS_API_KEY', 'OPENROUTER_API_KEY', 'GEMINI_API_KEY']) {
+  if (/^(your[-_ ]|<|changeme|placeholder)/i.test(process.env[name]?.trim() ?? '')) delete process.env[name];
+}
+
 const root = new Hono();
 root.route('/', app);
 

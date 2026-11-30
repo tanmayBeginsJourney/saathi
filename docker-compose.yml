@@ -1,5 +1,8 @@
-# docker compose up --build, then open http://localhost:8080
-# Starts with no .env file. Set ANTHROPIC_API_KEY for open conversation; without it Saathi runs in demo mode.
+# One command: docker compose up --build
+# Then open http://localhost:8080
+#
+# Starts with no .env file and no keys, in demo mode. Every key below is optional and is
+# read from the shell or a .env file beside this one if present (see .env.example).
 services:
   saathi:
     build: .
@@ -7,4 +10,13 @@ services:
       - "8080:8080"
     environment:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       SAATHI_MODEL: ${SAATHI_MODEL:-}
+      SAATHI_EFFORT: ${SAATHI_EFFORT:-}
+      ELEVENLABS_VOICE_ID: ${ELEVENLABS_VOICE_ID:-}
+      ELEVENLABS_MODEL: ${ELEVENLABS_MODEL:-}
+      ELEVENLABS_STT_MODEL: ${ELEVENLABS_STT_MODEL:-}
+      SAATHI_IMAGE_MODEL: ${SAATHI_IMAGE_MODEL:-}
+    restart: unless-stopped
