@@ -1,0 +1,8 @@
+node_modules
+web/dist
+.git
+.env
+.env.local
+.vercel
+*.log
+saathi-master-prompt.md
