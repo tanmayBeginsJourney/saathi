@@ -149,4 +149,5 @@ export type TurnEvent =
   | { type: 'error'; code: 'model' | 'bad_request' };
 
 // GET /api/health
-export type Health = { ok: true; brain: 'claude' | 'demo' };
+// `ears`: the server can turn a recording into words, so the mic works in any browser.
+export type Health = { ok: true; brain: 'claude' | 'demo'; ears?: boolean };

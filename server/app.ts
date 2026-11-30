@@ -5,7 +5,9 @@ import type { Health, PosterImageRequest, TurnEvent } from '../shared/types.js';
 import { z } from 'zod';
 import { hasKey, parseTurnRequest, photoSchema, runTurn } from './agent.js';
 import { hasImageKey, posterImage } from './image.js';
+import { hasEars, transcribe } from './listen.js';
 import { parseSpeakRequest, speakResponse } from './speak.js';
+import { LANGS, type Lang } from '../shared/types.js';
 
 const NDJSON = {
   'Content-Type': 'application/x-ndjson; charset=utf-8',
@@ -16,7 +18,7 @@ const NDJSON = {
 export const app = new Hono();
 
 app.get('/api/health', (c) => {
-  const body: Health = { ok: true, brain: hasKey() ? 'claude' : 'demo' };
+  const body: Health = { ok: true, brain: hasKey() ? 'claude' : 'demo', ears: hasEars() };
   return c.json(body, 200, { 'Cache-Control': 'no-store' });
 });
 
@@ -59,6 +61,23 @@ app.post('/api/turn', async (c) => {
     },
   });
   return new Response(stream, { status: 200, headers: NDJSON });
+});
+
+// Saathi's ears: the recording as the request body (?lang=hi), JSON { text } out. 204 means "no ears here, use the browser's".
+app.post('/api/listen', async (c) => {
+  const none = () => new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+  if (!hasEars()) return none();
+  const q = c.req.query('lang');
+  const lang = (LANGS as string[]).includes(q ?? '') ? (q as Lang) : undefined;
+  let audio: Blob;
+  try {
+    audio = await c.req.blob();
+  } catch {
+    return c.json({ error: 'bad_request' }, 400, { 'Cache-Control': 'no-store' });
+  }
+  const text = await transcribe(audio, lang);
+  if (text === null) return c.json({ error: 'failed' }, 502, { 'Cache-Control': 'no-store' });
+  return c.json({ text }, 200, { 'Cache-Control': 'no-store' });
 });
 
 // Saathi's voice: JSON { text, lang } in, audio/mpeg out. 204 means "no voice here, use your own".

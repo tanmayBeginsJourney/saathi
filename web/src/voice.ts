@@ -68,7 +68,16 @@ function recognitionCtor(): (new () => Recognition) | null {
 
 const SILENCE_MS = 2000;
 
-export const canListen = (): boolean => recognitionCtor() !== null;
+let ears = false;
+/** Told by the health check: the server can transcribe a recording. */
+export function setEars(on: boolean): void {
+  ears = on;
+}
+export const hasEars = (): boolean => ears;
+const canRecord = (): boolean =>
+  typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined';
+
+export const canListen = (): boolean => (ears && canRecord()) || recognitionCtor() !== null;
 
 export type ListenError = 'denied' | 'nospeech' | 'failed';
 export type Listener = {
@@ -81,8 +90,16 @@ export type Listener = {
 /** Starts listening. Stops by itself on silence. Exactly one of onDone / onError fires unless cancelled. */
 export function listen(
   lang: Lang,
-  on: { onText(text: string): void; onDone(text: string): void; onError(error: ListenError): void },
+  on: {
+    onText(text: string): void;
+    onDone(text: string): void;
+    onError(error: ListenError): void;
+    onLevel?(level: number): void;
+    onThinking?(): void;
+  },
 ): Listener | null {
+  // With ears on the server the mic records and the server writes it down: this works in every browser.
+  if (ears && canRecord()) return listenRecorded(lang, on);
   const Ctor = recognitionCtor();
   if (!Ctor) return null;
   let rec: Recognition;
@@ -154,6 +171,129 @@ export function listen(
       } catch {
         /* already stopped */
       }
+    },
+  };
+}
+
+/** Records until she stops speaking, then asks the server for the words. */
+function listenRecorded(
+  lang: Lang,
+  on: { onDone(text: string): void; onError(error: ListenError): void; onLevel?(level: number): void; onThinking?(): void },
+): Listener {
+  let cancelled = false;
+  let finished = false;
+  let stream: MediaStream | null = null;
+  let rec: MediaRecorder | null = null;
+  let audio: AudioContext | null = null;
+  let timer = 0;
+  const chunks: Blob[] = [];
+
+  const release = () => {
+    clearInterval(timer);
+    stream?.getTracks().forEach((t) => t.stop());
+    void audio?.close().catch(() => undefined);
+    stream = null;
+    audio = null;
+  };
+  const fail = (e: ListenError) => {
+    if (finished || cancelled) return;
+    finished = true;
+    release();
+    on.onError(e);
+  };
+  const finish = () => {
+    if (rec && rec.state !== 'inactive') rec.stop();
+  };
+
+  void (async () => {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch (err) {
+      const name = (err as DOMException)?.name;
+      return fail(name === 'NotAllowedError' || name === 'SecurityError' ? 'denied' : 'failed');
+    }
+    if (cancelled) return release();
+    let recorder: MediaRecorder;
+    try {
+      recorder = new MediaRecorder(stream);
+    } catch {
+      return fail('failed');
+    }
+    rec = recorder;
+    let spoke = false;
+    recorder.ondataavailable = (e) => {
+      if (e.data.size) chunks.push(e.data);
+    };
+    recorder.onstop = async () => {
+      const type = recorder.mimeType || 'audio/webm';
+      release();
+      if (cancelled || finished) return;
+      if (!spoke || !chunks.length) return fail('nospeech');
+      on.onThinking?.();
+      try {
+        const res = await fetch(`/api/listen?lang=${lang}`, {
+          method: 'POST',
+          headers: { 'content-type': type },
+          body: new Blob(chunks, { type }),
+          signal: AbortSignal.timeout(25000),
+        });
+        if (cancelled || finished) return;
+        if (res.status !== 200) return fail('failed');
+        const text = String(((await res.json()) as { text?: string }).text ?? '').trim();
+        if (cancelled || finished) return;
+        if (!text) return fail('nospeech');
+        finished = true;
+        on.onDone(text);
+      } catch {
+        fail('failed');
+      }
+    };
+
+    // Loudness drives the wave and decides when she has stopped speaking.
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctx();
+    audio = ctx;
+    void ctx.resume().catch(() => undefined);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    const buf = new Uint8Array(analyser.fftSize);
+    const started = performance.now();
+    let lastLoud = started;
+    let floor = 0.01;
+    const tick = () => {
+      if (cancelled || finished || recorder.state === 'inactive') return;
+      analyser.getByteTimeDomainData(buf);
+      let sum = 0;
+      for (const v of buf) sum += ((v - 128) / 128) ** 2;
+      const rms = Math.sqrt(sum / buf.length);
+      const now = performance.now();
+      // The room's own noise sets the bar she has to clear.
+      if (!spoke && now - started < 400) floor = Math.max(floor, rms * 1.5);
+      if (rms > Math.max(0.02, floor * 1.8)) {
+        spoke = true;
+        lastLoud = now;
+      }
+      on.onLevel?.(Math.min(1, rms * 6));
+      if (spoke && now - lastLoud > SILENCE_MS) return finish();
+      if (!spoke && now - started > 8000) return finish();
+      if (now - started > 45000) return finish();
+    };
+    recorder.start(250);
+    // A timer, not animation frames: frames stop when the tab is not in front.
+    timer = window.setInterval(tick, 50);
+  })();
+
+  return {
+    stop: finish,
+    cancel() {
+      cancelled = true;
+      try {
+        if (rec && rec.state !== 'inactive') rec.stop();
+      } catch {
+        /* already stopped */
+      }
+      release();
     },
   };
 }

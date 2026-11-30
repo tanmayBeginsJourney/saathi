@@ -6,7 +6,7 @@ import { seedShop } from '../../shared/seed.js';
 import { fallbackLine } from '../../shared/lines.js';
 import { STRINGS } from '../../shared/strings.js';
 import { getHealth, postTurn } from './api';
-import { followLang, hush, replyLang, speak } from './voice';
+import { followLang, hush, replyLang, setEars, speak } from './voice';
 
 export type Via = TurnRequest['via'];
 /** What the content card can show: a card from the server, or the list of what Saathi can do. */
@@ -393,6 +393,7 @@ export function refreshToday(): void {
 /** Asks the server which brain is answering, and whether it can be reached at all when the browser says offline. */
 export async function refreshHealth(): Promise<void> {
   const health = await getHealth();
+  if (health) setEars(!!health.ears);
   set({ brain: health?.brain ?? S.brain, online: navigator.onLine || health !== null });
 }
 

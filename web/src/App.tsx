@@ -23,7 +23,7 @@ import {
   wantArt,
   type Via,
 } from './store';
-import { canListen, listen, openMeter, type Listener, type Meter } from './voice';
+import { canListen, hasEars, listen, openMeter, type Listener, type Meter } from './voice';
 import { Defs, Wave, type WaveMode } from './Wave';
 
 const COUNT_MS = 1200; // dictation countdown before sending
@@ -111,7 +111,15 @@ export function App() {
   const blocked = !st.online;
 
   const fine = useMemo(() => window.matchMedia('(pointer: fine)').matches, []);
-  const canMic = useMemo(() => canListen(), []);
+  const micLevel = useRef(0);
+  // Dictation that lands in one burst is Wispr Flow (or a paste); once seen, the app says so.
+  const [flow, setFlow] = useState(() => {
+    try {
+      return localStorage.getItem('saathi_flow') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const [text, setText] = useState('');
   const [live, setLive] = useState<Live | null>(null);
@@ -214,6 +222,14 @@ export function App() {
       submit(field.current?.value ?? value, 'voice');
     }, COUNT_MS);
     counting.current = c;
+    if (!flow) {
+      setFlow(true);
+      try {
+        localStorage.setItem('saathi_flow', '1');
+      } catch {
+        /* private window */
+      }
+    }
     setLive({ kind: 'count', text: value.trim() });
   };
 
@@ -226,7 +242,7 @@ export function App() {
 
   const startListen = () => {
     if (listener.current || !getState().online) return;
-    if (!canMic) {
+    if (!canListen()) {
       setNote('micFailed');
       return;
     }
@@ -239,7 +255,14 @@ export function App() {
         heard.current = t;
         setLive({ kind: 'listen', text: t });
       },
+      onLevel: (v) => {
+        micLevel.current = v;
+      },
+      onThinking: () => {
+        micLevel.current = 0;
+      },
       onDone: (t) => {
+        micLevel.current = 0;
         listener.current = null;
         heard.current = '';
         closeMeter();
@@ -263,7 +286,7 @@ export function App() {
     setLive({ kind: 'listen', text: '' });
     // A second microphone stream measures loudness for the wave. On phones the recogniser needs the
     // microphone to itself, so the wave moves on its own there.
-    if (fine) {
+    if (fine && !hasEars()) {
       void openMeter().then((m) => {
         if (!m) return;
         if (listener.current === l) meter.current = m;
@@ -672,7 +695,7 @@ export function App() {
   const mode: WaveMode = blocked ? 'off' : live ? 'listen' : st.busy ? 'think' : st.speaking || nudge ? 'speak' : 'idle';
   const hideWave = !!show && NO_WAVE.includes(show.kind);
   const waveHeight = live ? 260 : show || !profile ? 120 : 220;
-  const level = () => (listening && meter.current ? meter.current.level() : null);
+  const level = () => (!listening ? null : meter.current ? meter.current.level() : hasEars() ? micLevel.current : null);
 
   return (
     <div className="app" data-lang={st.lang} onClick={onAppClick}>
@@ -727,6 +750,16 @@ export function App() {
             <div className="countdown">
               <i ref={bar} style={{ '--p': 0 } as CSSProperties} />
             </div>
+          ) : null}
+          {live?.kind === 'count' || (flow && home) ? (
+            <p className="flow-tag">
+              <span className="flow-bars" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+              Wispr Flow
+            </p>
           ) : null}
           {pills.length || (canUndo && st.undoKey === 0) ? (
             <div className="pills">

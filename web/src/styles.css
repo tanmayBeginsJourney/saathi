@@ -248,6 +248,35 @@ button:disabled {
   box-decoration-break: clone;
 }
 
+.flow-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+.flow-bars {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 12px;
+}
+.flow-bars i {
+  width: 2px;
+  border-radius: 1px;
+  background: currentColor;
+}
+.flow-bars i:nth-child(1) { height: 6px; }
+.flow-bars i:nth-child(2) { height: 12px; }
+.flow-bars i:nth-child(3) { height: 8px; }
+
 .hint {
   margin: 0;
   font-size: 16px;
