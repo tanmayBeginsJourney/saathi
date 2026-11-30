@@ -137,7 +137,6 @@ The eval checks which tool was called and with what arguments, the reply's scrip
 ## Known limits
 
 - The model occasionally skips a tool call. The server guards catch the common cases, not all of them.
-- Reading real handwriting from a photo is untested beyond a rendered note.
 - iPhones do not let web pages vibrate, so the mic's buzz is Android only.
 - A page cannot tell Wispr Flow from a large paste; both show the Flow tag.
 - State lives in one browser. Clearing site data clears the shop.
