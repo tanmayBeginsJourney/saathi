@@ -570,7 +570,7 @@ export function brainTurn(req: TurnRequest, emit: (e: TurnEvent) => void): Brain
         ? line('welcome', req.lang, { name: out.state.profile?.name ?? '' })
         : p.tool === 'undo'
           ? line('undone', req.lang)
-          : fallbackLine(out.card, req.lang, { today: req.today, otherBalance: out.otherBalance });
+          : fallbackLine(out.card, req.lang, { today: req.today });
     chips = (out.chips ?? []).slice(0, 3);
   }
   const wrote = out.state !== req.state;

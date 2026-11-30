@@ -7,7 +7,7 @@ import { LANGS } from '../shared/types.js';
 import { formatDay, formatTime, isIsoDay, weekdayKey } from '../shared/dates.js';
 import { balanceOf, insights, isCosted, monthTotals } from '../shared/select.js';
 import { profitAt } from '../shared/pricing.js';
-import { fallbackLine, line } from '../shared/lines.js';
+import { chip, fallbackLine, line } from '../shared/lines.js';
 import { SYSTEM_PROMPT } from './prompt.js';
 import { isToolName, runTool, toolDefinitions, type Ctx } from './tools.js';
 import { asciiDigits, brainTurn, priorHistory, spokenNumbers } from './brain.js';
@@ -285,7 +285,6 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
   const calls: ToolCall[] = [];
   const facts: string[] = [block, req.text, ...history.map((m) => m.text)];
   let lastCard: Card | undefined;
-  let lastOther: number | undefined;
   let lastChips: Chip[] = [];
   let say = '';
   let asked: { question: string; options: string[] } | undefined;
@@ -335,7 +334,6 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
         facts.push(json);
         if (out.card && isToolName(use.name)) {
           lastCard = out.card;
-          lastOther = out.otherBalance;
           lastChips = out.chips ?? [];
           emit({ type: 'card', card: out.card, tool: use.name });
         }
@@ -354,7 +352,7 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
   }
 
   const fallback = () =>
-    lastCard ? fallbackLine(lastCard, req.lang, { today: req.today, otherBalance: lastOther }) : line(error ? 'retry' : 'unsure', req.lang);
+    lastCard ? fallbackLine(lastCard, req.lang, { today: req.today }) : line(error ? 'retry' : 'unsure', req.lang);
 
   let guardReplaced = false;
   let chips: Chip[];
@@ -372,6 +370,13 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
       }
     }
     chips = lastChips;
+    // A reply with no card still gets something to tap: the fix for whatever her numbers flag.
+    if (!chips.length && state.profile) {
+      chips = insights(state, req.today)
+        .map((i) => ('item' in i ? chip('raise_price', req.lang, i.item) : chip('reminder', req.lang, i.customer)))
+        .filter((c, k, list) => list.findIndex((x) => x.say === c.say) === k);
+      if (!chips.length) chips = [chip('today', req.lang), chip('month_account', req.lang)];
+    }
   }
   chips = chips.slice(0, asked ? 4 : 3);
 

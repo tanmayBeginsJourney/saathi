@@ -57,12 +57,13 @@ export function seedShop(which: 'sunita' | 'rita', today: string): State {
     orders: [
       { id: 1, customer: 'मीना', item: name, qty: 3, due: today, total: 120, paid: 120, status: 'open' },
       { id: 2, customer: 'गुप्ता जी', item: name, qty: 5, due: addDays(today, 1), total: 200, paid: 0, status: 'open' },
-      { id: 3, customer: 'शर्मा आंटी', item: name, qty: 10, due: saturday, total: 400, paid: 200, status: 'open' },
+      // Not शर्मा आंटी: the demo script adds her order by voice, and two open orders would muddle the balance.
+      { id: 3, customer: 'वर्मा जी', item: name, qty: 10, due: saturday, total: 400, paid: 200, status: 'open' },
     ],
     ledger: [
       { id: `out:${itemId(name)}:${batchDay}`, date: batchDay, kind: 'out', amount: 1200, note: `${name} · 40 जार` },
       { id: 'e2', date: today, kind: 'in', amount: 120, note: `मीना · ${name}`, orderId: 1 },
-      { id: 'e3', date: today, kind: 'in', amount: 200, note: `शर्मा आंटी · ${name}`, orderId: 3 },
+      { id: 'e3', date: today, kind: 'in', amount: 200, note: `वर्मा जी · ${name}`, orderId: 3 },
     ],
     nextOrderId: 4,
   };

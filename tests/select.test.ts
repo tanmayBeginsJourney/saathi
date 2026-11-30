@@ -15,7 +15,7 @@ describe('select on the seed', () => {
   it('builds the today card', () => {
     const c = todayCard(s, TODAY);
     expect(c.due.map((o) => o.customer)).toEqual(['मीना']);
-    expect(c.upcoming.map((o) => o.customer)).toEqual(['गुप्ता जी', 'शर्मा आंटी']);
+    expect(c.upcoming.map((o) => o.customer)).toEqual(['गुप्ता जी', 'वर्मा जी']);
     expect(c.upcoming[1].due).toBe('2026-12-05');
     expect(c.month).toEqual({ in: 320, out: 1200, pending: 400 });
   });
@@ -25,7 +25,7 @@ describe('select on the seed', () => {
     expect(l.entries).toHaveLength(3);
     const c = customersCard(s);
     expect(c.rows).toHaveLength(3);
-    expect(c.rows.find((r) => r.name === 'शर्मा आंटी')).toMatchObject({ orders: 1, paid: 200, balance: 200 });
+    expect(c.rows.find((r) => r.name === 'वर्मा जी')).toMatchObject({ orders: 1, paid: 200, balance: 200 });
     expect(c.rows.find((r) => r.name === 'मीना')?.balance).toBe(0);
     expect(catalogCard(s).items).toHaveLength(1);
   });

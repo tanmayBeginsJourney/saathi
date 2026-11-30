@@ -27,8 +27,6 @@ export type ToolOut = {
   chips?: Chip[];
   /** Set by `ask`: ends the turn. */
   ask?: { question: string; options: string[] };
-  /** For the fallback line of a payment card. */
-  otherBalance?: number;
   /** A ready hi/en sentence for the same error, for the demo brain. */
   errorLine?: string;
 };
@@ -333,16 +331,18 @@ const priceService = def({
 const setPrice = def({
   name: 'set_price',
   description:
-    "Change her price list. step 'up' or 'down' raises or lowers an item's price one notch (use for \"दाम बढ़ाओ\", \"थोड़ा कम करो\"). price sets an exact price, and adds the item as a rate-card line if it is new (\"थ्रेडिंग 30 रुपये\"). remove deletes the item.",
+    "Change her price list. step 'up' or 'down' raises or lowers an item's price one notch (use for \"दाम बढ़ाओ\", \"थोड़ा कम करो\"). price sets an exact price, and adds the item as a rate-card line if it is new (\"थ्रेडिंग 30 रुपये\"). remove deletes the item. Leave item out when she does not name one: the server uses her only item, or the one she priced last.",
   schema: z.object({
-    item: z.string().describe('Item name. Reuse the exact name from state items when it exists.'),
+    item: z.string().optional().describe('Item name. Reuse the exact name from state items when it exists. Leave out to mean her only item or the one priced last.'),
     price: z.number().positive().optional().describe('Exact new price in rupees'),
     step: z.enum(['up', 'down']).optional(),
     unit: z.string().optional().describe('Only for a new item sold by the piece'),
     remove: z.boolean().optional(),
   }),
   run(state, input, ctx) {
-    const name = input.item.trim();
+    const fallbackItem = input.item?.trim() ? null : state.items.length === 1 ? state.items[0] : input.step ? lastPricedItem(state) : null;
+    const name = (input.item ?? fallbackItem?.name ?? '').trim();
+    if (!name) return fail(state, ctx, 'err_bad_input', 'Which item? Use ask, with her item names as options.');
     const existing = findItem(state, name);
     if (input.remove) {
       if (!existing) return fail(state, ctx, 'err_no_item', `"${name}" is not in her price list.`, { item: name });
@@ -408,10 +408,10 @@ const setPrice = def({
 const addOrder = def({
   name: 'add_order',
   description:
-    'Write down a new order or appointment. One sentence can carry everything: "शर्मा आंटी को 10 जार शनिवार तक, 200 दे गईं" is customer, qty 10, day sat, advance 200. The total is worked out from the price list, so only pass total when she names the full amount. For a booking at a time (parlour, mehndi, fitting) pass time; a clash with another booking is refused.',
+    'Write down a new order or appointment. One sentence can carry everything: "शर्मा आंटी को 10 जार शनिवार तक, 200 दे गईं" is customer, qty 10, day sat, advance 200. The total is worked out from the price list, so only pass total when she names the full amount. For a booking at a time (parlour, mehndi, fitting) pass time; a clash with another booking is refused. When she sells one thing, or names only a unit ("10 जार"), do not ask which item: leave item out or pass the unit word.',
   schema: z.object({
     customer: z.string().describe('Customer name as she said it. Reuse the exact spelling from state orders for a known customer.'),
-    item: z.string().describe('What is ordered. Reuse the exact name from state items when it matches (a unit word like "जार" means the item sold in that unit).'),
+    item: z.string().optional().describe('What is ordered. Reuse the exact name from state items when it matches (a unit word like "जार" means the item sold in that unit). Leave out when she has one item.'),
     qty: z.number().positive().optional().describe('How many. Default 1.'),
     day: z.string().describe(DAY_DESC),
     time: z.string().optional().describe('HH:MM, 24 hour, only for appointments. "दोपहर 2 बजे" is 14:00.'),
@@ -425,9 +425,11 @@ const addOrder = def({
     if (!customer) return fail(state, ctx, 'err_bad_input', 'The customer name is missing. Ask who the order is for.');
     const due = resolveDay(input.day, ctx.today);
     if (!due) return fail(state, ctx, 'err_bad_day', `"${input.day}" is not a day this understands. Ask which day.`);
-    const item = findItem(state, input.item) ?? (!input.item.trim() && state.items.length === 1 ? state.items[0] : null);
+    const wanted = (input.item ?? '').trim();
+    const item = findItem(state, wanted) ?? (!wanted && state.items.length === 1 ? state.items[0] : null);
     const qty = input.qty ?? 1;
-    const itemName = item?.name ?? input.item.trim();
+    const itemName = item?.name ?? wanted;
+    if (!itemName) return fail(state, ctx, 'err_bad_input', 'Which item is the order for? Use ask, with her item names as options. Nothing was saved.');
     if (input.total === undefined && !item) {
       return fail(state, ctx, 'err_no_item_price', `"${itemName}" is not in her price list, so the total cannot be worked out. Ask her the price of one, or the total for this order. Nothing was saved.`, {
         item: itemName,
@@ -513,10 +515,14 @@ const recordPayment = def({
         }
       }
       if (idx < 0) return fail(state, ctx, 'err_no_payment', `${name} has no earlier payment to correct.`, { customer: name });
-      const old = ledger[idx];
-      preferId = old.orderId;
-      orders = orders.map((o) => (o.id === old.orderId ? { ...o, paid: Math.max(0, o.paid - old.amount) } : o));
-      ledger = ledger.filter((_, i) => i !== idx);
+      // One payment can be spread over several orders ("e7", "e7.2"): take back all of it.
+      const base = ledger[idx].id.split('.')[0];
+      const group = ledger.filter((e) => e.kind === 'in' && e.orderId !== undefined && ids.has(e.orderId) && (e.id === base || e.id.startsWith(`${base}.`)));
+      preferId = group[0].orderId;
+      for (const old of group) {
+        orders = orders.map((o) => (o.id === old.orderId ? { ...o, paid: Math.max(0, o.paid - old.amount) } : o));
+      }
+      ledger = ledger.filter((e) => !group.includes(e));
     }
 
     const owing = orders
@@ -552,31 +558,35 @@ const recordPayment = def({
 
     let left = amount;
     let lastId = targets[0].id;
+    let groupId = '';
+    let part = 1;
     for (const t of targets) {
       if (left <= 0) break;
       const pay = Math.min(left, balanceOf(t));
       left -= pay;
       lastId = t.id;
+      const id = groupId ? `${groupId}.${++part}` : entryId(ledger);
+      groupId ||= id;
       orders = orders.map((o) => (o.id === t.id ? { ...o, paid: o.paid + pay } : o));
-      ledger = [...ledger, { id: entryId(ledger), date: ctx.today, kind: 'in', amount: pay, note: `${name} · ${t.item}`, orderId: t.id }];
+      ledger = [...ledger, { id, date: ctx.today, kind: 'in', amount: pay, note: `${name} · ${t.item}`, orderId: t.id }];
     }
     const next: State = { ...state, orders, ledger };
     const last = orders.find((o) => o.id === lastId) as Order;
-    const balance = balanceOf(last);
+    const orderBalance = balanceOf(last);
+    // The card shows everything this customer still owes, across all her orders.
     const customerBalance = orders.filter((o) => fold(o.customer) === key).reduce((s, o) => s + balanceOf(o), 0);
-    const otherBalance = customerBalance - balance;
     return {
       state: next,
-      card: { kind: 'payment', customer: name, amount, balance },
-      otherBalance,
+      card: { kind: 'payment', customer: name, amount, balance: customerBalance },
       result: {
         saved: true,
         customer: name,
         received: amount,
         ...(input.correct_last ? { replaced_earlier_payment: true } : {}),
         order_id: last.id,
-        balance_on_this_order: balance,
-        ...(otherBalance > 0 ? { balance_on_other_orders: otherBalance } : {}),
+        balance_on_this_order: orderBalance,
+        customer_total_balance: customerBalance,
+        ...(customerBalance > orderBalance ? { note: 'This order is settled or part paid; the rest of her balance is on another order.' } : {}),
       },
       chips: [chip('month_account', ctx.lang), chip('who_owes', ctx.lang)],
     };
@@ -715,7 +725,7 @@ const show = def({
 const makePoster = def({
   name: 'make_poster',
   description:
-    'Make a poster she can send on WhatsApp. For one product pass item. For a list of her services and prices pass rate_card true. Write the title and two short selling lines in her language, and one short line in English. Do not put prices in the lines; the poster shows the price from her price list.',
+    'Make a poster she can send on WhatsApp. Call it straight away for "पोस्टर बनाओ"; never ask which poster. For one product pass item, or leave item out to use her only item or the one she priced last. For a list of her services and prices pass rate_card true; a shop that sells services gets the rate card when no item is named. Write the title and two short selling lines in her language, and one short line in English. Do not put prices in the lines; the poster shows the price from her price list.',
   schema: z.object({
     item: z.string().optional().describe('Item name from state, for a product poster'),
     rate_card: z.boolean().optional().describe('true for a poster listing all her services and prices'),

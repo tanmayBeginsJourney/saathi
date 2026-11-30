@@ -71,8 +71,8 @@ const LINES = {
     order: '{customer} का ऑर्डर लिख लिया: {qty} {item}, {day}। कुल ₹{total}, मिले ₹{paid}, बाकी ₹{balance}।',
     order_delivered: '{customer} का ऑर्डर दे दिया, लिख लिया। बाकी ₹{balance}।',
     order_cancelled: '{customer} का ऑर्डर रद्द कर दिया।',
-    payment: '{customer} से ₹{amount} मिले। इस ऑर्डर का बाकी ₹{balance}।',
-    payment_other: ' दूसरे ऑर्डर के ₹{other} अभी बाकी हैं।',
+    payment: '{customer} से ₹{amount} मिले। अब उनका कुल बाकी ₹{balance}।',
+    payment_clear: '{customer} से ₹{amount} मिले। अब उनका कुछ बाकी नहीं।',
     today: 'आज {n} काम हैं। इस महीने ₹{in} आए, ₹{pending} लेने बाकी हैं।',
     today_none: 'आज कोई काम नहीं है। इस महीने ₹{in} आए, ₹{pending} लेने बाकी हैं।',
     ledger: 'इस महीने ₹{in} आए, ₹{out} खर्च हुए, ₹{saved} बचे। ₹{pending} अभी लेने बाकी हैं।',
@@ -127,8 +127,8 @@ const LINES = {
     order: 'Order written for {customer}: {qty} {item}, {day}. Total ₹{total}, received ₹{paid}, balance ₹{balance}.',
     order_delivered: "{customer}'s order is marked delivered. Balance ₹{balance}.",
     order_cancelled: "{customer}'s order is cancelled.",
-    payment: 'Received ₹{amount} from {customer}. Balance on this order ₹{balance}.',
-    payment_other: ' ₹{other} is still due on another order.',
+    payment: 'Received ₹{amount} from {customer}. They still owe ₹{balance} in all.',
+    payment_clear: 'Received ₹{amount} from {customer}. They owe nothing now.',
     today: 'You have {n} jobs today. This month ₹{in} came in and ₹{pending} is still owed.',
     today_none: 'Nothing is due today. This month ₹{in} came in and ₹{pending} is still owed.',
     ledger: 'This month ₹{in} came in, ₹{out} was spent, ₹{saved} saved. ₹{pending} is still owed to you.',
@@ -180,7 +180,7 @@ export function isLine(key: LineKey, text: string): boolean {
 }
 
 /** The one-sentence reply for a card, used by the demo brain and when the guard rejects a reply. */
-export function fallbackLine(card: Card, lang: Lang, extra: { today?: string; otherBalance?: number } = {}): string {
+export function fallbackLine(card: Card, lang: Lang, extra: { today?: string } = {}): string {
   switch (card.kind) {
     case 'price': {
       const it = card.item;
@@ -216,10 +216,7 @@ export function fallbackLine(card: Card, lang: Lang, extra: { today?: string; ot
       });
     }
     case 'payment':
-      return (
-        line('payment', lang, { customer: card.customer, amount: card.amount, balance: card.balance }) +
-        (extra.otherBalance ? ' ' + line('payment_other', lang, { other: extra.otherBalance }) : '')
-      );
+      return line(card.balance > 0 ? 'payment' : 'payment_clear', lang, { customer: card.customer, amount: card.amount, balance: card.balance });
     case 'today':
       return line(card.due.length ? 'today' : 'today_none', lang, { n: card.due.length, in: card.month.in, pending: card.month.pending });
     case 'ledger':

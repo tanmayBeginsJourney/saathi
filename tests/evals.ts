@@ -55,6 +55,7 @@ const ok = (name: string): Check => (t) => {
   const good = t.calls.filter((x) => x.name === name).some((x) => x.result.error === undefined);
   return good ? null : `${name} returned an error: ${String(c.result.error)}`;
 };
+const noAsk: Check = (t) => (t.calls.some((c) => c.name === 'ask') ? 'should act, not ask' : null);
 const where = (label: string, pred: (t: TurnTrace, before: State) => boolean): Check => (t, b) => (pred(t, b) ? null : label);
 
 const batchCheck = (amounts: number[], units: number, hours: number): Check =>
@@ -85,8 +86,8 @@ const paymentCheck = (customer: string, amount: number): Check =>
 
 // Fixtures built with the real tools, so they are always consistent.
 const afterOrder = runTool('add_order', runTool('set_price', seed(), { item: 'आम का अचार', step: 'up' }, ctx).state, { customer: 'शर्मा आंटी', item: 'आम का अचार', qty: 10, day: 'sat', advance: 200 }, ctx).state;
-const bigOrder = runTool('add_order', seed(), { customer: 'वर्मा जी', item: 'आम का अचार', qty: 10, day: 'sat' }, ctx).state; // total 400
-const afterWrongPayment = runTool('record_payment', bigOrder, { customer: 'वर्मा जी', amount: 250 }, ctx).state;
+const bigOrder = runTool('add_order', seed(), { customer: 'रेखा जी', item: 'आम का अचार', qty: 10, day: 'sat' }, ctx).state; // total 400
+const afterWrongPayment = runTool('record_payment', bigOrder, { customer: 'रेखा जी', amount: 250 }, ctx).state;
 const lowHourly: State = {
   ...EMPTY_STATE,
   profile: { name: 'कमला', town: 'इंदौर', work: 'बेसन के लड्डू', kind: 'goods' },
@@ -119,12 +120,12 @@ const CASES: Case[] = [
     state: afterWrongPayment,
     undoState: bigOrder,
     history: [
-      { role: 'user', text: 'वर्मा जी ने 250 दे दिए' },
-      { role: 'assistant', text: 'वर्मा जी से ₹250 मिले। अब ₹150 बाकी हैं।' },
+      { role: 'user', text: 'रेखा जी ने 250 दे दिए' },
+      { role: 'assistant', text: 'रेखा जी से ₹250 मिले। अब ₹150 बाकी हैं।' },
     ],
     script: 'deva',
-    check: where('वर्मा जी should have one payment of 300, not 250 + 300', (t) => {
-      const o = t.state.orders.find((x) => x.customer === 'वर्मा जी');
+    check: where('रेखा जी should have one payment of 300, not 250 + 300', (t) => {
+      const o = t.state.orders.find((x) => x.customer === 'रेखा जी');
       const entries = t.state.ledger.filter((e) => e.orderId === o?.id);
       return o?.paid === 300 && entries.length === 1 && entries[0].amount === 300;
     }),
@@ -175,6 +176,36 @@ const CASES: Case[] = [
     script: 'deva',
     check: all(ok('draft_message'), where('nothing should be written', (t) => !t.wrote)),
   },
+  {
+    name: 'hi  poster, none named',
+    text: 'पोस्टर बनाओ',
+    state: seed(),
+    history: [
+      { role: 'user', text: 'आम 400, तेल 180, मसाला 150, जार 470, 40 जार बने, 4 घंटे लगे' },
+      { role: 'assistant', text: 'आम का अचार ₹40 का रखिए, हर जार पर ₹10 बचेंगे।' },
+    ],
+    script: 'deva',
+    check: all(ok('make_poster'), noAsk, where('should be the product poster at 40', (t) => t.calls.some((c) => c.result.made === 'product' && c.result.price === 40))),
+  },
+  { name: 'hi  poster, cold start', text: 'पोस्टर बनाओ', state: seed(), script: 'deva', check: all(ok('make_poster'), noAsk, where('should be the product poster', (t) => t.calls.some((c) => c.result.made === 'product'))) },
+  { name: 'hi  poster, service', text: 'पोस्टर बनाओ', state: rita(), script: 'deva', check: all(ok('make_poster'), noAsk, where('should be the rate card', (t) => t.calls.some((c) => c.result.made === 'rate_card'))) },
+  { name: 'hi  raise, none named', text: 'दाम बढ़ाओ', state: seed(), script: 'deva', check: all(ok('set_price'), noAsk, where('price should be 45', (t) => t.state.items[0].price === 45)) },
+  { name: 'hi  lower, none named', text: 'दाम घटाओ', state: seed(), script: 'deva', check: all(ok('set_price'), noAsk, where('price should be 35', (t) => t.state.items[0].price === 35)) },
+  { name: 'hi  order, one item', text: 'शर्मा आंटी, 10 जार, कल तक', state: seed(), script: 'deva', check: all(orderCheck({ qty: 10, due: '2026-12-01' }), noAsk) },
+  {
+    name: 'hi  choice as chips',
+    text: 'पूजा की बुकिंग शुक्रवार दोपहर 3 बजे लिख लो',
+    state: rita(),
+    script: 'deva',
+    check: all(called('ask'), where('no order should be saved', (t, b) => t.state.orders.length === b.orders.length), where('the options should arrive as chips', (t) => t.chips.length >= 2)),
+  },
+  {
+    name: 'hi  two open orders',
+    text: 'वर्मा जी ने 250 दे दिए',
+    state: runTool('add_order', seed(), { customer: 'वर्मा जी', qty: 10, day: 'sat', total: 450, advance: 200 }, ctx).state,
+    script: 'deva',
+    check: all(paymentCheck('वर्मा जी', 250), noAsk, where('reply should say ₹200 is still owed', (t) => /(^|\D)200(\D|$)/.test(t.say))),
+  },
 ];
 
 async function main() {
@@ -186,6 +217,7 @@ async function main() {
   const cases = only ? CASES.filter((c) => c.name.includes(only)) : CASES;
   console.log(`model ${process.env.SAATHI_MODEL?.trim() || DEFAULT_MODEL}, ${cases.length} utterances, today ${TODAY}\n`);
   const times: number[] = [];
+  const words: number[] = [];
   let passed = 0;
   for (const c of cases) {
     const req: TurnRequest = { text: c.text, via: c.via ?? 'voice', history: c.history ?? [], state: c.state, undoState: c.undoState, lang: c.lang ?? 'hi', today: TODAY, now: '10:00' };
@@ -196,6 +228,7 @@ async function main() {
     });
     const ms = performance.now() - t0;
     times.push(ms);
+    words.push(trace.say.trim().split(/\s+/).length);
     let reason = c.check(trace, c.state);
     if (!reason && trace.fellBack) reason = `the model call failed (${trace.error}) and the rule parser answered`;
     if (!reason && trace.brain !== 'claude') reason = 'the rule parser answered, not the model';
@@ -214,6 +247,8 @@ async function main() {
   const sorted = [...times].sort((a, b) => a - b);
   const median = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
   console.log(`\n${passed}/${cases.length} passed. Latency: median ${(median / 1000).toFixed(2)}s, max ${(sorted[sorted.length - 1] / 1000).toFixed(2)}s.`);
+  const wc = [...words].sort((a, b) => a - b);
+  console.log(`Reply length: median ${wc[Math.floor(wc.length / 2)]} words, longest ${wc[wc.length - 1]}.`);
   process.exit(passed === cases.length ? 0 : 1);
 }
 

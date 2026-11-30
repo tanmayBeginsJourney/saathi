@@ -101,10 +101,10 @@ describe('tools', () => {
 
   it('writes an order from the current price, with one in entry for the advance', () => {
     const s = sunita();
-    const out = run('add_order', s, { customer: 'वर्मा जी', item: 'जार', qty: 10, day: 'sat', advance: 200 });
+    const out = run('add_order', s, { customer: 'रेखा जी', item: 'जार', qty: 10, day: 'sat', advance: 200 });
     expect(out.card).toMatchObject({ kind: 'order', balance: 200 });
     const order = out.state.orders.at(-1);
-    expect(order).toMatchObject({ id: 4, customer: 'वर्मा जी', item: 'आम का अचार', qty: 10, due: '2026-12-05', total: 400, paid: 200 });
+    expect(order).toMatchObject({ id: 4, customer: 'रेखा जी', item: 'आम का अचार', qty: 10, due: '2026-12-05', total: 400, paid: 200 });
     expect(out.state.nextOrderId).toBe(5);
     const added = out.state.ledger.filter((e) => !s.ledger.includes(e));
     expect(added).toHaveLength(1);
@@ -149,18 +149,54 @@ describe('tools', () => {
   });
 
   it('applies a part payment to the oldest order and lists who owes when the name is unknown', () => {
-    const out = run('record_payment', sunita(), { customer: 'शर्मा आंटी', amount: 50 });
+    const out = run('record_payment', sunita(), { customer: 'वर्मा जी', amount: 50 });
     expect(out.card).toMatchObject({ balance: 150 });
     const unknown = run('record_payment', sunita(), { customer: 'रमेश', amount: 50 });
     expect(String(unknown.result.error)).toContain('गुप्ता जी');
   });
 
   it('replaces the last payment instead of adding a second one', () => {
-    const first = run('record_payment', sunita(), { customer: 'शर्मा आंटी', amount: 100 });
-    const fixed = run('record_payment', first.state, { customer: 'शर्मा आंटी', amount: 150, correct_last: true });
+    const first = run('record_payment', sunita(), { customer: 'वर्मा जी', amount: 100 });
+    const fixed = run('record_payment', first.state, { customer: 'वर्मा जी', amount: 150, correct_last: true });
     const order = fixed.state.orders.find((o) => o.id === 3);
     expect(order?.paid).toBe(350);
     expect(fixed.state.ledger.filter((e) => e.orderId === 3).map((e) => e.amount)).toEqual([200, 150]);
+  });
+
+  it('shows what the customer still owes across both of her open orders', () => {
+    // वर्मा जी owes 200 on order 3; a second order adds 250 more.
+    const two = run('add_order', sunita(), { customer: 'वर्मा जी', qty: 10, day: 'sat', total: 450, advance: 200 }).state;
+    const exact = run('record_payment', two, { customer: 'वर्मा जी', amount: 250 });
+    expect(exact.state.orders.find((o) => o.id === 4)?.paid).toBe(450); // the order whose balance matches
+    expect(exact.card).toMatchObject({ kind: 'payment', amount: 250, balance: 200 });
+    expect(exact.result).toMatchObject({ order_id: 4, balance_on_this_order: 0, customer_total_balance: 200 });
+
+    const spread = run('record_payment', two, { customer: 'वर्मा जी', amount: 300 });
+    expect(spread.state.orders.find((o) => o.id === 3)?.paid).toBe(400); // oldest first
+    expect(spread.state.orders.find((o) => o.id === 4)?.paid).toBe(300);
+    expect(spread.card).toMatchObject({ amount: 300, balance: 150 });
+    expect(spread.result).toMatchObject({ balance_on_this_order: 150, customer_total_balance: 150 });
+
+    // Correcting a spread payment takes back every part of it.
+    const fixed = run('record_payment', spread.state, { customer: 'वर्मा जी', amount: 100, correct_last: true });
+    expect(fixed.state.orders.find((o) => o.id === 3)?.paid).toBe(300);
+    expect(fixed.state.orders.find((o) => o.id === 4)?.paid).toBe(200);
+    expect(fixed.card).toMatchObject({ amount: 100, balance: 350 });
+
+    expect(String(run('record_payment', two, { customer: 'वर्मा जी', amount: 500 }).result.error)).toContain('450');
+    const full = run('record_payment', two, { customer: 'वर्मा जी', full: true });
+    expect(full.card).toMatchObject({ amount: 200, balance: 250 });
+  });
+
+  it('defaults the item when she has one, and asks when she has several', () => {
+    const s = sunita();
+    expect(run('set_price', s, { step: 'up' }).state.items[0].price).toBe(45);
+    expect(run('add_order', s, { customer: 'रेखा', qty: 2, day: 'tomorrow' }).state.orders.at(-1)).toMatchObject({ item: 'आम का अचार', total: 80 });
+    expect(run('make_poster', s, {}).card).toMatchObject({ variant: 'product', title: 'आम का अचार', price: 40 });
+    expect(run('make_poster', rita(), {}).card).toMatchObject({ variant: 'rate_card' });
+    const r = rita();
+    expect(run('add_order', r, { customer: 'पूजा', day: 'tomorrow' }).result.error).toBeTruthy();
+    expect(run('set_price', r, { price: 50 }).result.error).toBeTruthy();
   });
 
   it('updates an order: delivered, moved, resized', () => {
