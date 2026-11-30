@@ -1,0 +1,61 @@
+// The Hono app: POST /api/turn and GET /api/health. Stateless, no filesystem reads,
+// so the same export runs under Node (server/index.ts) and Vercel.
+import { Hono } from 'hono';
+import type { Health, TurnEvent } from '../shared/types.js';
+import { hasKey, parseTurnRequest, runTurn } from './agent.js';
+
+const NDJSON = {
+  'Content-Type': 'application/x-ndjson; charset=utf-8',
+  'Cache-Control': 'no-store',
+  'X-Accel-Buffering': 'no',
+};
+
+export const app = new Hono();
+
+app.get('/api/health', (c) => {
+  const body: Health = { ok: true, brain: hasKey() ? 'claude' : 'demo' };
+  return c.json(body, 200, { 'Cache-Control': 'no-store' });
+});
+
+app.post('/api/turn', async (c) => {
+  let raw: unknown = null;
+  try {
+    raw = await c.req.json();
+  } catch {
+    raw = null;
+  }
+  const req = parseTurnRequest(raw);
+  const enc = new TextEncoder();
+  const lineOf = (e: TurnEvent) => enc.encode(JSON.stringify(e) + '\n');
+  if (!req) return new Response(lineOf({ type: 'error', code: 'bad_request' }), { status: 400, headers: NDJSON });
+
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      let open = true;
+      const emit = (e: TurnEvent) => {
+        if (!open) return;
+        try {
+          controller.enqueue(lineOf(e));
+        } catch {
+          open = false; // the browser went away
+        }
+      };
+      try {
+        await runTurn(req, emit);
+      } catch (e) {
+        console.error('[saathi] turn failed', e instanceof Error ? e.message : e);
+        emit({ type: 'error', code: 'model' });
+      }
+      if (open) {
+        try {
+          controller.close();
+        } catch {
+          /* already closed */
+        }
+      }
+    },
+  });
+  return new Response(stream, { status: 200, headers: NDJSON });
+});
+
+export default app;
