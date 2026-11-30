@@ -140,3 +140,7 @@ The eval checks which tool was called and with what arguments, the reply's scrip
 - iPhones do not let web pages vibrate, so the mic's buzz is Android only.
 - A page cannot tell Wispr Flow from a large paste; both show the Flow tag.
 - State lives in one browser. Clearing site data clears the shop.
+
+## License
+
+[MIT](LICENSE)
