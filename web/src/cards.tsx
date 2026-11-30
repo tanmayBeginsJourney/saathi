@@ -1,5 +1,5 @@
 // The content card: one white card between the wave and the dock, built from whatever the last turn produced.
-import { Component, useEffect, useState, type ReactNode } from 'react';
+import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Card, CardOf, Lang, Order, Profile, State } from '../../shared/types.js';
 import { formatDay, formatTime } from '../../shared/dates.js';
 import { balanceOf } from '../../shared/select.js';
@@ -16,6 +16,8 @@ export type Ctx = {
   data: State;
   /** Her product photo as an object URL, when she has picked one. */
   photoUrl: string | null;
+  /** A photo is being made for the poster and there is nothing of hers to show meanwhile. */
+  photoWait: boolean;
   /** Sends a sentence as her next message. */
   say(text: string): void;
 };
@@ -277,6 +279,22 @@ function Qr({ ctx }: { ctx: Ctx }) {
   );
 }
 
+const TEXTURE = '/texture-glow-landscape.jpg';
+
+/** The poster's photo frame. A new picture fades in over the one before it. */
+function PosterPhoto({ src, wait }: { src: string; wait: boolean }) {
+  const last = useRef(src);
+  const under = last.current;
+  useEffect(() => {
+    last.current = src;
+  }, [src]);
+  return (
+    <div className="poster-photo" data-wait={wait || undefined} style={{ backgroundImage: 'url("' + under + '")' }}>
+      <img key={src} src={src} alt="" />
+    </div>
+  );
+}
+
 function PosterCard({ card, ctx }: Props<'poster'>) {
   const { profile } = ctx;
   if (card.variant === 'rate_card') {
@@ -296,7 +314,8 @@ function PosterCard({ card, ctx }: Props<'poster'>) {
   }
   return (
     <>
-      <img className="poster-photo" src={ctx.photoUrl ?? '/texture-glow-landscape.jpg'} alt="" />
+      <PosterPhoto src={ctx.photoUrl ?? TEXTURE} wait={ctx.photoWait} />
+      {ctx.photoWait ? <span className="label">{ctx.u.photoMaking}</span> : null}
       <div className="poster-body">
         <div className="poster-words">
           <span className="poster-title">{card.title}</span>

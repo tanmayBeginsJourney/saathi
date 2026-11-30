@@ -199,9 +199,21 @@ button:disabled {
   flex: none;
 }
 
-.says[data-size='sm'] {
+.says[data-size='sm'],
+.says[data-size='xs'] {
   gap: 10px;
   padding-top: 28px;
+}
+
+/* A long reply never pushes the dock: the words scroll inside their own block. */
+.says {
+  max-height: 46%;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.says::-webkit-scrollbar {
+  display: none;
 }
 
 .line {
@@ -220,6 +232,11 @@ button:disabled {
 .says[data-size='sm'] .line {
   font-size: 24px;
   line-height: 34px;
+}
+
+.says[data-size='xs'] .line {
+  font-size: 22px;
+  line-height: 30px;
 }
 
 .grad {
@@ -241,6 +258,52 @@ button:disabled {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
   overflow: hidden;
+}
+
+/* Her words, with the photo she attached beside them. */
+.hers {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.thumb {
+  position: relative;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  animation: rise 0.24s ease both;
+}
+
+.thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  object-fit: cover;
+}
+
+.thumb button {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+}
+
+/* The cross is small; its touch target is not. */
+.thumb button::after {
+  content: '';
+  position: absolute;
+  inset: -12px;
 }
 
 .hint[data-live] {
@@ -294,8 +357,8 @@ button:disabled {
 }
 
 .pill {
-  min-height: 40px;
-  padding: 8px 12px;
+  min-height: 44px;
+  padding: 8px 14px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--surface);
@@ -306,6 +369,7 @@ button:disabled {
 
 .pill--still {
   min-height: 0;
+  padding: 8px 12px;
 }
 
 .pill[aria-pressed='true'] {
@@ -579,11 +643,38 @@ button:disabled {
 }
 
 .poster-photo {
-  display: block;
+  flex: none;
   width: 100%;
   height: 220px;
   border-radius: 12px;
+  overflow: hidden;
+  background: #f0eee8 center / cover no-repeat;
+}
+
+/* A new picture fades in over the one before it. */
+.poster-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
+  animation: fade 0.7s ease both;
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* While a photo is being made, only the frame breathes. */
+.poster-photo[data-wait] {
+  animation: breathe 1.8s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.6;
+  }
 }
 
 .poster-body {
@@ -652,7 +743,7 @@ button:disabled {
 }
 
 .foot .quiet {
-  min-height: 44px;
+  min-height: 48px;
   font-size: 16px;
 }
 
@@ -910,6 +1001,20 @@ button:disabled {
 .confirm {
   display: flex;
   gap: 24px;
+}
+
+.confirm .quiet,
+.langs .pill {
+  min-height: 48px;
+}
+
+.langs .pill {
+  padding: 8px 16px;
+}
+
+.card > .quiet {
+  min-height: 48px;
+  margin: -6px 0 -14px;
 }
 
 .switch {

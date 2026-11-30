@@ -262,7 +262,9 @@ export async function speak(text: string, lang: Lang, on?: SpeakOn): Promise<voi
       if (player === audio) on?.onStart?.();
       return;
     } catch {
+      // Chrome refuses to play before she has tapped or pressed a key. Stay silent; the next reply will play.
       stopPlayer();
+      return;
     }
   }
   if (mine === ticket) speakLocal(text, lang, on);

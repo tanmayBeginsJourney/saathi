@@ -5,7 +5,11 @@ import { STRINGS, UI, fill } from '../../shared/strings.js';
 import { CardView, posterCaption, shareText, type Ctx } from './cards';
 import { History } from './History';
 import { drawPoster } from './poster';
+import { imageIn, shrink, urlOf } from './photo';
 import {
+  artKey,
+  attach,
+  detach,
   getState,
   goHome,
   loadShop,
@@ -15,8 +19,8 @@ import {
   send,
   setNote,
   undoLast,
-  keepPhoto,
   useStore,
+  wantArt,
   type Via,
 } from './store';
 import { canListen, listen, openMeter, type Listener, type Meter } from './voice';
@@ -113,7 +117,7 @@ export function App() {
   const [live, setLive] = useState<Live | null>(null);
   const [panel, setPanel] = useState(false);
   const [box, setBox] = useState(false); // the visible text box, opened by a long-press on the logo
-  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [nudge, setNudge] = useState(false); // the wave stirs when a photo lands
 
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -146,6 +150,17 @@ export function App() {
   const putText = (value: string) => {
     prevLen.current = value.length;
     setText(value);
+  };
+
+  // ---- her photo: picked, pasted or dropped, it waits for her next words ----
+
+  const addPhoto = async (file: Blob) => {
+    const made = await shrink(file);
+    if (!made) return;
+    attach(made);
+    setNudge(true);
+    window.setTimeout(() => setNudge(false), 1400);
+    refocus();
   };
 
   // ---- sending ----
@@ -287,8 +302,8 @@ export function App() {
   };
 
   // Handlers below are read by window listeners, which outlive a render.
-  const act = useRef({ stopCount, submit, startListen, stopListen, cancelListen, closePanel, refocus, putText });
-  act.current = { stopCount, submit, startListen, stopListen, cancelListen, closePanel, refocus, putText };
+  const act = useRef({ stopCount, submit, startListen, stopListen, cancelListen, closePanel, refocus, putText, addPhoto });
+  act.current = { stopCount, submit, startListen, stopListen, cancelListen, closePanel, refocus, putText, addPhoto };
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -353,6 +368,24 @@ export function App() {
       if (e.code === 'Space') release();
     };
     const back = () => act.current.refocus();
+    const paste = (e: ClipboardEvent) => {
+      const file = imageIn(e.clipboardData);
+      if (!file) return;
+      e.preventDefault();
+      void act.current.addPhoto(file);
+    };
+    const over = (e: DragEvent) => {
+      if (e.dataTransfer?.types.includes('Files')) e.preventDefault();
+    };
+    const drop = (e: DragEvent) => {
+      const file = imageIn(e.dataTransfer);
+      if (!file) return;
+      e.preventDefault();
+      void act.current.addPhoto(file);
+    };
+    window.addEventListener('paste', paste);
+    window.addEventListener('dragover', over);
+    window.addEventListener('drop', drop);
     window.addEventListener('keydown', down, true);
     window.addEventListener('keyup', up, true);
     window.addEventListener('blur', release);
@@ -363,6 +396,9 @@ export function App() {
       window.removeEventListener('keyup', up, true);
       window.removeEventListener('blur', release);
       window.removeEventListener('focus', back);
+      window.removeEventListener('paste', paste);
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('drop', drop);
       listener.current?.cancel();
       listener.current = null;
       meter.current?.close();
@@ -397,17 +433,6 @@ export function App() {
   useEffect(() => {
     if (box) field.current?.focus({ preventScroll: true });
   }, [box]);
-
-  // Her photo as an address the poster card can show.
-  useEffect(() => {
-    if (!st.photo) {
-      setPhotoUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(st.photo);
-    setPhotoUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [st.photo]);
 
   // ---- field events ----
 
@@ -487,20 +512,41 @@ export function App() {
 
   // ---- what is on screen ----
 
-  const ctx: Ctx = { s, u, lang: st.lang, today: st.today, profile, data: st.data, photoUrl, say: sendChip };
   const listening = live?.kind === 'listen';
   const show = live || !st.view ? null : st.view.show;
   const target: Card | null = st.share; // the newest card that can go to WhatsApp
 
-  // The poster picture is drawn ahead of time, so "send" can hand it over within the tap.
-  const posterCard: CardOf<'poster'> | null = target?.kind === 'poster' ? target : null;
+  // The poster's photo: the image model's version once it arrives, her own photo until then, the texture with neither.
+  const posterCard: CardOf<'poster'> | null =
+    show?.kind === 'poster' ? show : target?.kind === 'poster' ? target : null;
+  const art = posterCard ? st.art[artKey(posterCard, st.photoId)] : undefined;
+  const posterPhoto: Blob | null = art instanceof Blob ? art : st.photo;
+  const ctx: Ctx = {
+    s,
+    u,
+    lang: st.lang,
+    today: st.today,
+    profile,
+    data: st.data,
+    photoUrl: posterPhoto ? urlOf(posterPhoto) : null,
+    photoWait: art === 'wait' && !posterPhoto,
+    say: sendChip,
+  };
+
+  // A product poster on screen asks for its photo once; the answer is kept for the session.
+  const shownPoster = show?.kind === 'poster' ? show : null;
+  useEffect(() => {
+    if (shownPoster) wantArt(shownPoster);
+  }, [shownPoster, st.photoId]);
+
+  // The poster picture is drawn ahead of time, so "send" can hand over what is on screen within the tap.
   const posterKey = posterCard
-    ? [st.made.find((m) => m.card === posterCard)?.key ?? 'x', photoUrl ?? '', st.lang, profile?.name, profile?.town, profile?.upi].join('|')
+    ? [st.made.find((m) => m.card === posterCard)?.key ?? 'x', posterPhoto ? urlOf(posterPhoto) : '', st.lang, profile?.name, profile?.town, profile?.upi].join('|')
     : '';
   useEffect(() => {
     if (!posterCard) return;
     let current = true;
-    drawPoster(posterCard, profile ?? NO_PROFILE, st.lang, st.photo)
+    drawPoster(posterCard, profile ?? NO_PROFILE, st.lang, posterPhoto)
       .then((blob) => {
         if (current) poster.current = { key: posterKey, blob };
       })
@@ -524,7 +570,7 @@ export function App() {
     let blob = poster.current?.key === posterKey ? poster.current.blob : null;
     if (!blob) {
       try {
-        blob = await drawPoster(target, profile ?? NO_PROFILE, st.lang, st.photo);
+        blob = await drawPoster(target, profile ?? NO_PROFILE, st.lang, posterPhoto);
       } catch {
         setNote('turn');
         return;
@@ -560,10 +606,7 @@ export function App() {
   const onPhoto = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
-    // With no poster yet, the photo starts one.
-    if (!keepPhoto(file)) submit(s.abilities[4]?.example ?? '', 'chip');
-    refocus();
+    if (file) void addPhoto(file);
   };
 
   // Saathi's line, and the one phrase in it that takes the gradient.
@@ -598,7 +641,7 @@ export function App() {
   }
 
   const home = !st.line && !st.busy && !noteText && !blocked && !st.view;
-  const size = home && profile && !live ? 'lg' : (show && show.kind !== 'price') || (home && !profile) || line.length > 90 ? 'sm' : 'md';
+  const size = home && profile && !live ? 'lg' : line.length > 90 ? 'xs' : (show && show.kind !== 'price') || (home && !profile) ? 'sm' : 'md';
 
   // Under the line: her words while she speaks or types, her last words after, or a hint.
   const typing = !box && text.trim() ? text.trim() : '';
@@ -607,8 +650,10 @@ export function App() {
     ? `“${hers}${listening ? '…' : ''}”`
     : listening
       ? s.listening
-      : show?.kind === 'poster'
-        ? u.sendHint
+      : st.pending
+        ? u.photoHint
+        : show?.kind === 'poster'
+          ? u.sendHint
         : home
           ? profile
             ? u.homeHint
@@ -624,7 +669,7 @@ export function App() {
   const canUndo = !!st.undoState && !st.busy;
   const items = live ? captured(live.text) : [];
 
-  const mode: WaveMode = blocked ? 'off' : live ? 'listen' : st.busy ? 'think' : st.speaking ? 'speak' : 'idle';
+  const mode: WaveMode = blocked ? 'off' : live ? 'listen' : st.busy ? 'think' : st.speaking || nudge ? 'speak' : 'idle';
   const hideWave = !!show && NO_WAVE.includes(show.kind);
   const waveHeight = live ? 260 : show || !profile ? 120 : 220;
   const level = () => (listening && meter.current ? meter.current.level() : null);
@@ -661,10 +706,22 @@ export function App() {
           <p className="line" data-error={isError || undefined} aria-live="polite">
             <Line text={line} phrase={phrase} />
           </p>
-          {hint ? (
-            <p className="hint" data-live={listening || undefined} data-typing={typing && !live ? true : undefined}>
-              {hint}
-            </p>
+          {hint || st.pending ? (
+            <div className="hers">
+              {st.pending ? (
+                <span className="thumb">
+                  <img src={urlOf(st.pending.blob)} alt="" />
+                  <button type="button" aria-label={u.photoRemove} onClick={() => (detach(), refocus())}>
+                    {icon(<path d="M6 6l12 12M18 6 6 18" />, 14)}
+                  </button>
+                </span>
+              ) : null}
+              {hint ? (
+                <p className="hint" data-live={listening || undefined} data-typing={typing && !live ? true : undefined}>
+                  {hint}
+                </p>
+              ) : null}
+            </div>
           ) : null}
           {live?.kind === 'count' ? (
             <div className="countdown">

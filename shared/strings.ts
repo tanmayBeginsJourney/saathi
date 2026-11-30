@@ -749,6 +749,9 @@ export type Ui = {
   nothingToSend: string;
   sent: string;
   cost: string;
+  photoHint: string;
+  photoMaking: string;
+  photoRemove: string;
 };
 
 export const UI: Record<Lang, Ui> = {
@@ -780,6 +783,9 @@ export const UI: Record<Lang, Ui> = {
     nothingToSend: 'भेजने के लिए अभी कुछ नहीं है। पहले पोस्टर या ऑर्डर बनवाइए।',
     sent: 'व्हाट्सऐप पर भेजा',
     cost: 'लागत {amt}',
+    photoHint: 'अब बोलिए, इसका क्या करना है',
+    photoMaking: 'फ़ोटो बन रही है',
+    photoRemove: 'फ़ोटो हटाएँ',
   },
   en: {
     history: 'Past work',
@@ -809,6 +815,9 @@ export const UI: Record<Lang, Ui> = {
     nothingToSend: 'There is nothing to send yet. Ask for a poster or an order first.',
     sent: 'Sent on WhatsApp',
     cost: 'cost {amt}',
+    photoHint: 'Now say what to do with it',
+    photoMaking: 'Making the photo',
+    photoRemove: 'Remove photo',
   },
   mr: {
     history: 'मागचं काम',
@@ -838,6 +847,9 @@ export const UI: Record<Lang, Ui> = {
     nothingToSend: 'पाठवायला अजून काही नाही. आधी पोस्टर किंवा ऑर्डर बनवून घ्या.',
     sent: 'व्हॉट्सअ‍ॅपवर पाठवलं',
     cost: 'खर्च {amt}',
+    photoHint: 'आता सांगा, याचं काय करायचं',
+    photoMaking: 'फोटो तयार होतोय',
+    photoRemove: 'फोटो काढा',
   },
   gu: {
     history: 'પાછલું કામ',
@@ -867,6 +879,9 @@ export const UI: Record<Lang, Ui> = {
     nothingToSend: 'મોકલવા માટે હજી કંઈ નથી. પહેલાં પોસ્ટર કે ઓર્ડર બનાવડાવો.',
     sent: 'વોટ્સએપ પર મોકલ્યું',
     cost: 'ખર્ચ {amt}',
+    photoHint: 'હવે બોલો, આનું શું કરવું છે',
+    photoMaking: 'ફોટો બની રહ્યો છે',
+    photoRemove: 'ફોટો કાઢો',
   },
   pa: {
     history: 'ਪਿਛਲਾ ਕੰਮ',
@@ -896,6 +911,9 @@ export const UI: Record<Lang, Ui> = {
     nothingToSend: 'ਭੇਜਣ ਲਈ ਹਾਲੇ ਕੁਝ ਨਹੀਂ ਹੈ। ਪਹਿਲਾਂ ਪੋਸਟਰ ਜਾਂ ਆਰਡਰ ਬਣਵਾਓ।',
     sent: 'ਵਟਸਐਪ ਤੇ ਭੇਜਿਆ',
     cost: 'ਲਾਗਤ {amt}',
+    photoHint: 'ਹੁਣ ਬੋਲੋ, ਇਸਦਾ ਕੀ ਕਰਨਾ ਹੈ',
+    photoMaking: 'ਫੋਟੋ ਬਣ ਰਹੀ ਹੈ',
+    photoRemove: 'ਫੋਟੋ ਹਟਾਓ',
   },
   ta: {
     history: 'முந்தைய வேலை',
@@ -925,6 +943,9 @@ export const UI: Record<Lang, Ui> = {
     nothingToSend: 'அனுப்ப இன்னும் எதுவும் இல்லை. முதலில் போஸ்டர் அல்லது ஆர்டர் கேளுங்க.',
     sent: 'வாட்ஸ்அப்பில் அனுப்பியது',
     cost: 'செலவு {amt}',
+    photoHint: 'இப்போது சொல்லுங்க, இதை என்ன செய்யணும்',
+    photoMaking: 'போட்டோ தயாராகிறது',
+    photoRemove: 'போட்டோவை நீக்கு',
   },
   te: {
     history: 'గత పని',
@@ -954,5 +975,8 @@ export const UI: Record<Lang, Ui> = {
     nothingToSend: 'పంపడానికి ఇంకా ఏమీ లేదు. ముందు పోస్టర్ లేదా ఆర్డర్ చేయించండి.',
     sent: 'వాట్సాప్‌లో పంపాను',
     cost: 'ఖర్చు {amt}',
+    photoHint: 'ఇప్పుడు చెప్పండి, దీన్ని ఏం చేయాలి',
+    photoMaking: 'ఫోటో తయారవుతోంది',
+    photoRemove: 'ఫోటో తీసేయండి',
   },
 };

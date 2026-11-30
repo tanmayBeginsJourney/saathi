@@ -1,7 +1,7 @@
 // One small store for the whole app: her shop, what Saathi last said, the card on screen, and what the app is doing.
 import { useSyncExternalStore } from 'react';
 import { EMPTY_STATE, LANGS } from '../../shared/types.js';
-import type { Card, CardOf, Chip, Lang, State, ToolName, TurnRequest } from '../../shared/types.js';
+import type { Card, CardOf, Chip, Lang, Photo, PosterImageRequest, State, ToolName, TurnRequest } from '../../shared/types.js';
 import { seedShop } from '../../shared/seed.js';
 import { fallbackLine } from '../../shared/lines.js';
 import { STRINGS } from '../../shared/strings.js';
@@ -16,6 +16,10 @@ export type Made = { key: number; card: CardOf<'poster'>; day: string; sent?: bo
 export type Line = { text: string; error?: boolean };
 export type NoteKey = 'micDenied' | 'noSpeech' | 'micFailed' | 'turn' | 'posterSaved' | 'nothingToSend';
 export type Theme = 'light' | 'dark';
+/** A picture she attached and has not yet spoken about. */
+export type Pending = { blob: Blob; photo: Photo };
+/** A poster photo from the image model: being made, made, or not available. */
+export type Art = Blob | 'wait' | 'none';
 
 export type Store = {
   data: State;
@@ -29,7 +33,10 @@ export type Store = {
   view: View | null;
   share: Card | null; // the newest card that can go to WhatsApp
   made: Made[]; // posters made this session
-  photo: Blob | null; // her product photo
+  photo: Blob | null; // her latest product photo, kept for posters
+  photoId: number; // changes with every new photo
+  pending: Pending | null; // goes out with her next turn
+  art: Record<string, Art>; // poster photos by item and photo, for this session
   seen: Record<string, string>; // the day each order and item first appeared
   chips: Chip[];
   retry?: { text: string; via: Via };
@@ -120,6 +127,9 @@ let S: Store = {
   share: null,
   made: [],
   photo: null,
+  photoId: 0,
+  pending: null,
+  art: {},
   seen: stamp(firstData, loadSeen(), localDay()),
   chips: [],
   busy: false,
@@ -209,6 +219,8 @@ function resetThread(data: State): void {
     share: null,
     made: [],
     photo: null,
+    pending: null,
+    art: {},
     chips: [],
     retry: undefined,
     doing: null,
@@ -297,13 +309,55 @@ export function goHome(): void {
   set({ view: null, line: null, me: null, chips: [], retry: undefined, note: null });
 }
 
-/** Keeps her photo. True when a poster was there to redraw; false means a poster has to be asked for. */
-export function keepPhoto(photo: Blob): boolean {
-  set({ photo });
-  const last = S.made[S.made.length - 1];
-  if (!last) return false;
-  if (S.view?.show !== last.card) openCard(last.card);
-  return true;
+/** Holds a picture for her next turn and remembers it as the latest product photo. */
+export function attach(pending: Pending): void {
+  quiet();
+  set({ pending, photo: pending.blob, photoId: S.photoId + 1, note: null });
+}
+
+/** Takes the pending picture away again. */
+export function detach(): void {
+  if (S.pending) set({ pending: null, photo: null, photoId: S.photoId + 1 });
+}
+
+export const artKey = (card: CardOf<'poster'>, photoId: number) => `${card.title}|${photoId}`;
+
+function toBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1] ?? '');
+    r.onerror = () => reject(new Error('unreadable'));
+    r.readAsDataURL(blob);
+  });
+}
+
+/** Asks the image model for the poster's photo, once per item and photo. Never throws; the poster stays as it is on failure. */
+export function wantArt(card: CardOf<'poster'>): void {
+  if (card.variant !== 'product') return;
+  const key = artKey(card, S.photoId);
+  if (S.art[key]) return;
+  set({ art: { ...S.art, [key]: 'wait' } });
+  const settle = (value: Art) => set({ art: { ...S.art, [key]: value } });
+  void (async () => {
+    try {
+      const mine = S.photo;
+      const req: PosterImageRequest = { item: card.title, work: S.data.profile?.work };
+      if (mine) req.photo = { mime: 'image/jpeg', data: await toBase64(mine) };
+      const res = await fetch('/api/poster-image', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(req),
+        signal: AbortSignal.timeout(60000),
+      });
+      if (res.status !== 200) return settle('none');
+      const body = (await res.json()) as { mime?: string; data?: string };
+      if (!body.data) return settle('none');
+      const made = await (await fetch(`data:${body.mime || 'image/png'};base64,${body.data}`)).blob();
+      settle(made.size > 0 ? made : 'none');
+    } catch {
+      settle('none');
+    }
+  })();
 }
 
 export function markSent(card: Card): void {
@@ -343,8 +397,11 @@ export async function send(raw: string, via: Via): Promise<boolean> {
     today,
     now: localTime(),
   };
+  // A picture she attached goes with these words, once.
+  if (S.pending) req.photo = S.pending.photo;
   set({
     me: text,
+    pending: null,
     line: null,
     view: null,
     undoKey: undefined,
