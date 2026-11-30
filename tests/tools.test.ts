@@ -3,7 +3,7 @@ import type { State } from '../shared/types.js';
 import { EMPTY_STATE } from '../shared/types.js';
 import { resolveDay, formatDay, formatMonth, formatTime } from '../shared/dates.js';
 import { seedShop } from '../shared/seed.js';
-import { runTool, toolDefinitions, TOOLS, type Ctx } from '../server/tools.js';
+import { matchName, runTool, toolDefinitions, TOOLS, type Ctx } from '../server/tools.js';
 
 const TODAY = '2026-11-30'; // a Monday
 const ctx: Ctx = { today: TODAY, now: '10:00', lang: 'hi' };
@@ -197,6 +197,20 @@ describe('tools', () => {
     const r = rita();
     expect(run('add_order', r, { customer: 'पूजा', day: 'tomorrow' }).result.error).toBeTruthy();
     expect(run('set_price', r, { price: 50 }).result.error).toBeTruthy();
+  });
+
+  it('matches a customer named in another script', () => {
+    const names = ['मीना', 'गुप्ता जी', 'वर्मा जी'];
+    expect(matchName(names, 'Gupta ji')).toBe('गुप्ता जी');
+    expect(matchName(names, 'gupta')).toBe('गुप्ता जी');
+    expect(matchName(names, 'Verma ji')).toBe('वर्मा जी');
+    expect(matchName(names, 'Meena')).toBe('मीना');
+    expect(matchName(names, 'ਗੁਪਤਾ ਜੀ')).toBe('गुप्ता जी');
+    expect(matchName(names, 'ગુપ્તા જી')).toBe('गुप्ता जी');
+    expect(matchName(names, 'గుప్తా')).toBe('गुप्ता जी');
+    expect(matchName(names, 'Sharma aunty')).toBeNull();
+    expect(matchName(names, 'शर्मा आंटी')).toBeNull();
+    expect(run('record_payment', sunita(), { customer: 'Gupta ji', amount: 200 }).card).toMatchObject({ customer: 'गुप्ता जी', balance: 0 });
   });
 
   it('updates an order: delivered, moved, resized', () => {

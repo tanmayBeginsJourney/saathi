@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TurnEvent } from '../shared/types.js';
 import { seedShop } from '../shared/seed.js';
-import { guardSay, numbersIn, parseTurnRequest, runTurn, stateBlock, unknownNumbers } from '../server/agent.js';
+import { guardSay, numbersIn, parseTurnRequest, replyLanguage, runTurn, stateBlock, unknownNumbers, wrongScript } from '../server/agent.js';
 
 const TODAY = '2026-11-30';
 const facts = ['{"price":40,"cost_per_unit":30,"saved_per_unit":10,"per_hour":100}', 'आम 400, तेल 180'];
@@ -28,6 +28,41 @@ describe('the number guard', () => {
   });
   it('lets a reply with no numbers through', () => {
     expect(guardSay('पोस्टर तैयार है।', [], fallback).replaced).toBe(false);
+  });
+});
+
+describe('the reply language', () => {
+  it('follows the script of her latest words, whatever the pill says', () => {
+    expect(replyLanguage('શર્મા આંટીએ 200 રૂપિયા આપ્યા', 'hi')).toMatchObject({ script: 'gujr', label: 'Gujarati, in Gujarati script' });
+    expect(replyLanguage('ਗੁਪਤਾ ਜੀ ਨੇ 200 ਰੁਪਏ ਦੇ ਦਿੱਤੇ', 'ta').script).toBe('guru');
+    expect(replyLanguage('லட்சுமி அக்காவுக்கு 6 ஜார்', 'hi').script).toBe('taml');
+    expect(replyLanguage('గుప్తా గారు 200 ఇచ్చారు', 'hi').script).toBe('telu');
+    expect(replyLanguage('गुप्ता जींनी २०० रुपये दिले', 'mr').label).toContain('Marathi');
+    expect(replyLanguage('250', 'ta').script).toBe('taml');
+  });
+  it('tells English from an Indian language typed in Latin letters', () => {
+    expect(replyLanguage('who still owes me money?', 'hi').label).toBe('English');
+    expect(replyLanguage('Mrs Verma wants 5 jars by Friday', 'hi').label).toBe('English');
+    expect(replyLanguage("Today's work", 'en').label).toBe('English');
+    for (const [text, lang] of [
+      ['aam 400, tel 180, 40 jar bane, 4 ghante lage', 'hi'],
+      ['mala 20 jar cha order aala, Joshi kaku, parva paryant', 'mr'],
+      ['mala 20 jar cha order aala, Joshi kaku, parva paryant', 'hi'],
+      ['Rekhaben ne kale 4 jar joiye chhe', 'gu'],
+      ['Gupta ji ne 200 rupaye de ditte', 'pa'],
+    ] as const) {
+      const r = replyLanguage(text, lang);
+      expect(r.script).toBe('latin');
+      expect(r.label).toContain('Never English');
+    }
+    expect(replyLanguage('mala 20 jar cha order aala', 'mr').label).toContain('Marathi');
+  });
+  it('spots a reply in the wrong script', () => {
+    expect(wrongScript('गुप्ता जी या वर्मा जी?', 'gujr')).toBe(true);
+    expect(wrongScript('ગુપ્તા જી કે વર્મા જી?', 'gujr')).toBe(false);
+    expect(wrongScript('आम का अचार નો ઓર્ડર લખી લીધો છે, કુલ ₹160 બાકી છે.', 'gujr')).toBe(false);
+    expect(wrongScript('Order likh liya, baaki ₹200 hai.', 'latin')).toBe(false);
+    expect(wrongScript('₹200', 'gujr')).toBe(false);
   });
 });
 

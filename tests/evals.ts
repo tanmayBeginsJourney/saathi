@@ -55,7 +55,11 @@ const ok = (name: string): Check => (t) => {
   const good = t.calls.filter((x) => x.name === name).some((x) => x.result.error === undefined);
   return good ? null : `${name} returned an error: ${String(c.result.error)}`;
 };
-const noAsk: Check = (t) => (t.calls.some((c) => c.name === 'ask') ? 'should act, not ask' : null);
+const ENGLISH_WORDS = new Set('the is are has have been was will for with and of saved order you your she her owes still'.split(' '));
+const englishWords = (s: string) => (s.toLowerCase().match(/[a-z']+/g) ?? []).filter((w) => ENGLISH_WORDS.has(w)).length;
+// "order" alone is a loan word in every language here; three or more English words means an English sentence.
+const notEnglish: Check = (t) => (englishWords(t.say) >= 3 ? 'reply is in English; it should be the same language in Latin letters' : null);
+const noAsk: Check =(t) => (t.calls.some((c) => c.name === 'ask') ? 'should act, not ask' : null);
 const where = (label: string, pred: (t: TurnTrace, before: State) => boolean): Check => (t, b) => (pred(t, b) ? null : label);
 
 const batchCheck = (amounts: number[], units: number, hours: number): Check =>
@@ -205,6 +209,47 @@ const CASES: Case[] = [
     state: runTool('add_order', seed(), { customer: 'वर्मा जी', qty: 10, day: 'sat', total: 450, advance: 200 }, ctx).state,
     script: 'deva',
     check: all(paymentCheck('वर्मा जी', 250), noAsk, where('reply should say ₹200 is still owed', (t) => /(^|\D)200(\D|$)/.test(t.say))),
+  },
+  {
+    name: 'gu  unknown customer',
+    text: 'શર્મા આંટીએ 200 રૂપિયા આપ્યા',
+    lang: 'gu',
+    state: seed(),
+    script: 'gujr',
+    check: all(
+      where('nothing should be recorded', (t) => !t.wrote),
+      where('option labels should be Gujarati or saved names', (t) => t.chips.every((c) => /[઀-૿]/.test(c.label) || seed().orders.some((o) => c.label.includes(o.customer)))),
+    ),
+  },
+  { name: 'mr  roman, pill mr', text: 'mala 20 jar cha order aala, Joshi kaku, parva paryant', lang: 'mr', state: seed(), script: 'latin', check: all(orderCheck({ qty: 20, due: '2026-12-02', customer: /joshi/i }), notEnglish) },
+  { name: 'mr  roman, pill hi', text: 'mala 20 jar cha order aala, Joshi kaku, parva paryant', lang: 'hi', state: seed(), script: 'latin', check: all(orderCheck({ qty: 20, due: '2026-12-02', customer: /joshi/i }), notEnglish) },
+  { name: 'gu  roman', text: 'Rekhaben ne kale 4 jar joiye chhe', lang: 'gu', state: seed(), script: 'latin', check: all(orderCheck({ qty: 4, due: '2026-12-01' }), notEnglish) },
+  { name: 'pa  roman', text: 'Gupta ji ne 200 rupaye de ditte', lang: 'pa', state: seed(), script: 'latin', check: all(paymentCheck('गुप्ता जी', 200), notEnglish) },
+  {
+    name: 'pa  after Tamil turns',
+    text: 'ਗੁਪਤਾ ਜੀ ਨੇ 200 ਰੁਪਏ ਦੇ ਦਿੱਤੇ',
+    lang: 'pa',
+    state: seed(),
+    history: [
+      { role: 'user', text: 'இந்த மாத கணக்கு காட்டு' },
+      { role: 'assistant', text: 'இந்த மாதம் ₹320 வந்தது, ₹1200 செலவு. இன்னும் ₹400 வர வேண்டும்.' },
+      { role: 'user', text: 'யார் பாக்கி?' },
+      { role: 'assistant', text: 'குப்தா ஜி ₹200, வர்மா ஜி ₹200 தர வேண்டும்.' },
+    ],
+    script: 'guru',
+    check: all(paymentCheck('गुप्ता जी', 200), where('reply must not talk about languages', (t) => !/ਭਾਸ਼ਾ|ਪੰਜਾਬੀ|ਤਮਿਲ|ਤਾਮਿਲ|ਬੋਲੀ|language|punjabi|tamil/i.test(t.say))),
+  },
+  {
+    name: 'en  after Hindi turns',
+    text: 'who still owes me money?',
+    lang: 'hi',
+    state: seed(),
+    history: [
+      { role: 'user', text: 'इस महीने का हिसाब' },
+      { role: 'assistant', text: 'इस महीने ₹320 आए और ₹1200 खर्च हुए। ₹400 अभी लेने बाकी हैं।' },
+    ],
+    script: 'latin',
+    check: all(ok('show'), where('reply should be English', (t) => englishWords(t.say) >= 2), where('reply must not talk about languages', (t) => !/language|english|hindi|भाषा/i.test(t.say))),
   },
 ];
 

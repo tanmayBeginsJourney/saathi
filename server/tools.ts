@@ -50,9 +50,50 @@ export function matchName(names: string[], query: string): string | null {
   const sub = uniq.filter(([k]) => k.includes(q) || q.includes(k));
   if (sub.length === 1) return sub[0][1];
   if (sub.length > 1) return null;
+  // The same name in another script: "Gupta ji" for गुप्ता जी, ਗੁਪਤਾ ਜੀ for गुप्ता जी.
+  const sk = skeleton(q);
+  if (sk.replace(/ /g, '').length >= 2) {
+    const same = uniq.filter(([k]) => skeleton(k) === sk);
+    if (same.length === 1) return same[0][1];
+    if (same.length > 1) return null;
+    const part = uniq.filter(([k]) => {
+      const s = skeleton(k);
+      return s.replace(/ /g, '').length >= 2 && (s.includes(sk) || sk.includes(s));
+    });
+    if (part.length === 1) return part[0][1];
+    if (part.length > 1) return null;
+  }
   const first = q.split(' ')[0];
   const tok = uniq.filter(([k]) => k.split(' ')[0] === first);
   return tok.length === 1 ? tok[0][1] : null;
+}
+
+const DEVA_CONSONANTS: Record<string, string> = {
+  क: 'k', ख: 'k', ग: 'g', घ: 'g', ङ: 'n', च: 'c', छ: 'c', ज: 'j', झ: 'j', ञ: 'n', ट: 't', ठ: 't', ड: 'd', ढ: 'd', ण: 'n',
+  त: 't', थ: 't', द: 'd', ध: 'd', न: 'n', प: 'p', फ: 'p', ब: 'b', भ: 'b', म: 'm', य: '', र: 'r', ल: 'l', ळ: 'l', व: 'v',
+  श: 's', ष: 's', स: 's', ह: '', 'ं': 'n', 'ँ': 'n',
+};
+const INDIC_BLOCKS = [0x0900, 0x0a00, 0x0a80, 0x0b80, 0x0c00]; // Devanagari, Gurmukhi, Gujarati, Tamil, Telugu share one layout
+
+/** A name reduced to its consonants in Latin letters, so the same name matches across scripts. */
+export function skeleton(name: string): string {
+  let out = '';
+  for (const ch of name.normalize('NFC').toLowerCase()) {
+    const cp = ch.codePointAt(0) ?? 0;
+    const block = INDIC_BLOCKS.find((b) => cp >= b && cp < b + 0x80);
+    if (block !== undefined) out += DEVA_CONSONANTS[String.fromCodePoint(cp - block + 0x0900)] ?? '';
+    else if (/[a-z]/.test(ch)) out += ch;
+    else if (/\s/.test(ch)) out += ' ';
+  }
+  return out
+    .replace(/w/g, 'v')
+    .replace(/z/g, 'j')
+    .replace(/f/g, 'p')
+    .replace(/q/g, 'k')
+    .replace(/[aeiouyh]/g, '')
+    .replace(/(.)\1+/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function findItem(state: State, query: string | undefined): Item | null {
@@ -411,7 +452,7 @@ const addOrder = def({
     'Write down a new order or appointment. One sentence can carry everything: "शर्मा आंटी को 10 जार शनिवार तक, 200 दे गईं" is customer, qty 10, day sat, advance 200. The total is worked out from the price list, so only pass total when she names the full amount. For a booking at a time (parlour, mehndi, fitting) pass time; a clash with another booking is refused. When she sells one thing, or names only a unit ("10 जार"), do not ask which item: leave item out or pass the unit word.',
   schema: z.object({
     customer: z.string().describe('Customer name as she said it. Reuse the exact spelling from state orders for a known customer.'),
-    item: z.string().optional().describe('What is ordered. Reuse the exact name from state items when it matches (a unit word like "जार" means the item sold in that unit). Leave out when she has one item.'),
+    item: z.string().optional().describe('What is ordered. Copy the name from state items exactly as it is written there, in its own script; never translate or respell it (a unit word like "जार" means the item sold in that unit). Leave out when she has one item.'),
     qty: z.number().positive().optional().describe('How many. Default 1.'),
     day: z.string().describe(DAY_DESC),
     time: z.string().optional().describe('HH:MM, 24 hour, only for appointments. "दोपहर 2 बजे" is 14:00.'),
@@ -822,9 +863,9 @@ const findTutorial = def({
 const ask = def({
   name: 'ask',
   description:
-    'Ask her one short question when something a tool needs is missing or a number looks misheard. This ends your turn: the question is shown and read aloud as your reply, and the options become buttons. Write the question and options in her language.',
+    'Ask her one short question when something a tool needs is missing or a number looks misheard. This ends your turn: the question is shown and read aloud as your reply, and the options become buttons. Write the question and every option in the language and script named in <reply_in>, whatever language the state block is in; a saved customer or item name used as an option stays as it is saved.',
   schema: z.object({
-    question: z.string().describe('One short question in her language and script'),
+    question: z.string().describe('One short question, in the language and script named in <reply_in>'),
     options: z.array(z.string()).max(4).optional().describe('Up to four short answers she can tap, when the answer is a choice'),
   }),
   run(state, input) {
