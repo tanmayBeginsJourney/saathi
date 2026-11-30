@@ -868,6 +868,10 @@ button:disabled {
   font-weight: 500;
 }
 
+.panel-head h2 { flex: 1; }
+.panel-gear[aria-pressed='true'] { color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; }
+.panel .settings { margin-top: 8px; border-top: 0; }
+
 .panel-close {
   display: flex;
   align-items: center;

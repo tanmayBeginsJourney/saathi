@@ -630,7 +630,7 @@ export function App() {
     line = st.line.text;
     phrase = lastAmount(line);
   } else if (st.busy) {
-    line = st.doing && st.doing !== 'wait' ? s.doing[st.doing] : s.doing.ask;
+    line = st.doing && st.doing !== 'wait' ? (s.doing[st.doing] ?? s.doing.ask) : s.doing.ask;
   } else if (profile) {
     const named = /\{name\}[^\s.।,!]*(?:\s+[^\s.।,!]+)?/.exec(s.greeting)?.[0] ?? '{name}';
     line = `${fill(s.greeting, { name: profile.name })}\n${u.homeAsk}`;

@@ -136,7 +136,8 @@ export type ToolName =
   | 'draft_message'
   | 'find_tutorial'
   | 'ask'
-  | 'undo';
+  | 'undo'
+  | 'calculate';
 
 // POST /api/turn answers with application/x-ndjson, one TurnEvent per line.
 export type TurnEvent =

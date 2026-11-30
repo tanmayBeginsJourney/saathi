@@ -162,6 +162,18 @@ let lastChipKey = '';
 export function setLang(lang: Lang): void {
   if (lang === S.lang) return;
   write(LANG_KEY, lang);
+  // An untouched demo shop follows the language, so its names and items are never left in the old script.
+  const today = localDay();
+  const same = (a: State, b: State) => JSON.stringify(a) === JSON.stringify(b);
+  const which = (['sunita', 'rita'] as const).find((w) => {
+    try { return same(S.data, seedShop(w, today, S.lang)); } catch { return false; }
+  });
+  if (which) {
+    const data = seedShop(which, today, lang);
+    const seen = saveData(data);
+    set({ lang, data, seen, view: null, line: null, me: null, chips: [] });
+    return;
+  }
   set({ lang });
 }
 

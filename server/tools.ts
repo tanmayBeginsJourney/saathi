@@ -13,6 +13,7 @@ import {
   priceFromCost,
   profitAt,
   timeBased,
+  r2,
 } from '../shared/pricing.js';
 import { balanceOf, catalogCard, customerKey, customersCard, insights, isCosted, ledgerCard, todayCard } from '../shared/select.js';
 import { itemId } from '../shared/seed.js';
@@ -257,7 +258,7 @@ const saveProfile = def({
 const priceBatch = def({
   name: 'price_batch',
   description:
-    'Work out the selling price of something she makes in batches, from what the batch cost her. Needs every cost she named, how many pieces the batch made, and the hours it took; if pieces or hours are missing, use ask. Saves the item and its price, and writes the batch cost to her account.',
+    'Work out the selling price of something she makes in batches, from what the batch cost her. Needs the cost (every line she named, or one line with the total) and how many pieces the batch made; if pieces are missing, use ask. Hours are optional: never ask for them. When she says how much she wants to make from the batch ("200 बचने चाहिए", "so that I make 200"), pass target_profit and the tool returns the exact price that earns it. When she names the price herself, pass price. Saves the item and its price, and writes the batch cost to her account.',
   schema: z.object({
     item: z.string().describe('What she made. Reuse the exact name from state items when it is the same thing; otherwise her words or her profile work.'),
     unit: z.string().describe('One sellable piece in her words: जार, डिब्बा, पीस, किलो, box'),
@@ -271,8 +272,10 @@ const priceBatch = def({
         }),
       )
       .min(1),
-    hours: z.number().positive().describe('Hours of her work on this batch'),
+    hours: z.number().positive().optional().describe('Hours of her work on this batch, only if she said them'),
     margin_pct: z.number().min(0).max(300).optional().describe('Leave out unless she names a margin. Default 30.'),
+    target_profit: z.number().positive().optional().describe('Rupees she wants to keep from the whole batch after costs. The price is set to earn exactly this.'),
+    price: z.number().positive().optional().describe('The selling price per piece, only when she names it herself.'),
   }),
   run(state, input, ctx) {
     const name = input.item.trim();
@@ -280,14 +283,21 @@ const priceBatch = def({
     const id = existing?.id ?? itemId(name);
     const lines = input.lines.map((l) => ({ label: l.label.trim(), amount: rupees(l.amount), ...(l.packing ? { packing: true } : {}) }));
     const marginPct = input.margin_pct ?? existing?.sheet?.marginPct ?? DEFAULT_MARGIN;
-    const c = costPlus({ lines, units: input.units, hours: input.hours, marginPct: marginPct || DEFAULT_MARGIN });
+    const hours = input.hours ?? existing?.sheet?.hours ?? 0;
+    let c = costPlus({ lines, units: input.units, hours, marginPct: marginPct || DEFAULT_MARGIN });
+    // A price she names, or the one that earns the profit she asked for, replaces the margin price.
+    const wanted = input.price ?? (input.target_profit ? Math.ceil(r2((c.batchCost + input.target_profit) / input.units)) : undefined);
+    if (wanted) {
+      const pct = c.unitCost > 0 ? Math.round(((wanted - c.unitCost) / c.unitCost) * 100) : c.marginPct;
+      c = { ...c, price: rupees(wanted), marginPct: pct, ...profitAt(c.unitCost, rupees(wanted), input.units, hours) };
+    }
     const item: Item = {
       id,
       name: existing?.name ?? name,
       unit: input.unit.trim() || existing?.unit || '',
       price: c.price,
       unitCost: c.unitCost,
-      sheet: { units: input.units, hours: input.hours, marginPct: c.marginPct, lines },
+      sheet: { units: input.units, hours, marginPct: c.marginPct, lines },
     };
     const entry: Entry = {
       id: `out:${id}:${ctx.today}`,
@@ -313,7 +323,8 @@ const priceBatch = def({
         price: c.price,
         saved_per_unit: c.profitPerUnit,
         batch_saving: c.batchProfit,
-        per_hour: c.perHour,
+        ...(hours > 0 ? { per_hour: c.perHour } : {}),
+        ...(input.target_profit ? { target_profit: input.target_profit, target_met: c.batchProfit >= input.target_profit } : {}),
         ...itemInsights(next, ctx, item.name),
       },
       chips: [chip('raise_price', ctx.lang, item.name), chip('lower_price', ctx.lang, item.name), chip('make_poster', ctx.lang, item.name)],
@@ -892,6 +903,56 @@ const undo = def({
   },
 });
 
+// ------------------------------------------------------------------- calculate
+/** + - * / and brackets over plain numbers. Returns null for anything else. */
+export function evaluate(expression: string): number | null {
+  const src = expression.replace(/[₹,\s]/g, '').replace(/×/g, '*').replace(/÷/g, '/');
+  if (!src || !/^[0-9.+\-*/()%]+$/.test(src)) return null;
+  let i = 0;
+  const peek = () => src[i];
+  function factor(): number {
+    if (peek() === '-') { i++; return -factor(); }
+    if (peek() === '(') { i++; const v = sum(); if (peek() !== ')') throw new Error('bracket'); i++; return v; }
+    const m = /^\d+(\.\d+)?/.exec(src.slice(i));
+    if (!m) throw new Error('number');
+    i += m[0].length;
+    let v = Number(m[0]);
+    if (peek() === '%') { i++; v /= 100; }
+    return v;
+  }
+  function product(): number {
+    let v = factor();
+    while (peek() === '*' || peek() === '/') { const op = src[i++]; const r = factor(); v = op === '*' ? v * r : v / r; }
+    return v;
+  }
+  function sum(): number {
+    let v = product();
+    while (peek() === '+' || peek() === '-') { const op = src[i++]; const r = product(); v = op === '+' ? v + r : v - r; }
+    return v;
+  }
+  try {
+    const v = sum();
+    return i === src.length && Number.isFinite(v) ? r2(v) : null;
+  } catch {
+    return null;
+  }
+}
+
+const calculate = def({
+  name: 'calculate',
+  description:
+    'Do arithmetic. Use it for every sum, difference, product, division or percentage you need that no other tool gives you: "how many must I sell to make 5000", "what if I sell 25 at 45", "10% off 450", "split 1200 over 40". Write the numbers into one expression with + - * / and brackets. You may call it several times. Changes nothing in her shop.',
+  schema: z.object({
+    expression: z.string().describe('For example "(80 + 200) / 10" or "45 * 25 - 1200"'),
+    meaning: z.string().describe('What the answer is, in a few plain English words, e.g. "price per jar to keep 200"'),
+  }),
+  run(state, input, ctx) {
+    const value = evaluate(input.expression);
+    if (value === null) return { state, result: { error: 'That expression could not be worked out. Use only numbers, + - * / and brackets.' } };
+    return { state, result: { expression: input.expression, value, meaning: input.meaning } };
+  },
+});
+
 /** Fixed order, so the cached prompt prefix never changes. */
 export const TOOLS = [
   saveProfile,
@@ -907,6 +968,7 @@ export const TOOLS = [
   findTutorial,
   ask,
   undo,
+  calculate,
 ] as const;
 
 const BY_NAME = new Map<string, Def<z.ZodType>>(TOOLS.map((t) => [t.name, t as unknown as Def<z.ZodType>]));

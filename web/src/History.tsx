@@ -39,6 +39,7 @@ function entries(st: Store, ctx: Ctx): Entry[] {
     const sheet = it.sheet;
     const costed = !!sheet && sheet.lines.length > 0 && it.unitCost !== undefined;
     const batch = data.ledger.find((e) => e.kind === 'out' && e.id.startsWith(`out:${it.id}:`));
+    if (!costed && !batch) continue;
     const profit = profitAt(it.unitCost ?? it.price, it.price, sheet?.units ?? 0, sheet?.hours ?? 0);
     out.push({
       key: `i:${it.id}`,
@@ -118,11 +119,13 @@ export function History({ st, ctx, open, onClose }: { st: Store; ctx: Ctx; open:
   const { s, u } = ctx;
   const profile = st.data.profile;
   const [askClear, setAskClear] = useState(false);
+  const [tab, setTab] = useState<'work' | 'settings'>('work');
   const closeBtn = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!open) return;
     setAskClear(false);
+    setTab('work');
     requestAnimationFrame(() => closeBtn.current?.focus());
   }, [open]);
 
@@ -146,7 +149,20 @@ export function History({ st, ctx, open, onClose }: { st: Store; ctx: Ctx; open:
       <div className="scrim" data-open={open} onClick={onClose} />
       <aside className="panel" data-open={open} role="dialog" aria-modal="true" aria-label={u.history} inert={!open}>
         <div className="panel-head">
-          <h2>{u.history}</h2>
+          <h2>{tab === 'work' ? u.history : u.language}</h2>
+          <button
+            type="button"
+            className="panel-close panel-gear"
+            aria-label={u.language}
+            aria-pressed={tab === 'settings'}
+            onClick={() => setTab(tab === 'work' ? 'settings' : 'work')}
+          >
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
+              <circle cx="16" cy="7" r="2" />
+              <circle cx="8" cy="17" r="2" />
+            </svg>
+          </button>
           <button type="button" className="panel-close" ref={closeBtn} aria-label={s.close} onClick={onClose}>
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M6 6l12 12M18 6 6 18" />
@@ -154,6 +170,8 @@ export function History({ st, ctx, open, onClose }: { st: Store; ctx: Ctx; open:
           </button>
         </div>
         <div className="panel-body">
+          {tab === 'work' ? (
+          <>
           {profile ? (
             <button
               type="button"
@@ -187,7 +205,8 @@ export function History({ st, ctx, open, onClose }: { st: Store; ctx: Ctx; open:
           ) : (
             <p className="day">{s.empty}</p>
           )}
-
+          </>
+          ) : (
           <div className="settings">
             <div className="set-row set-row--stack">
               <span className="label">{u.language}</span>
@@ -245,6 +264,7 @@ export function History({ st, ctx, open, onClose }: { st: Store; ctx: Ctx; open:
             </button>
             {st.brain === 'demo' ? <p className="label demo-note">{s.demo}</p> : null}
           </div>
+          )}
         </div>
       </aside>
     </>

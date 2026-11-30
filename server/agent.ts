@@ -338,7 +338,14 @@ const TOOL_DEFS = toolDefinitions();
 
 // With thinking off, the model now and then writes its planning into the reply. She must never hear that.
 const NOTES =
-  /\b(she(?:'s| is) (?:asking|saying|telling)|the user|her (?:state block|latest message)|i (?:should|need to|must|can mention|will (?:reply|answer|call))|no tools? (?:is |are )?needed|reply in (?:hinglish|hindi|english|marathi|gujarati|punjabi|tamil|telugu)|my (?:earlier |own )?(?:notes|reasoning|instructions)|i (?:won'?t|will not|am not going to|'m not going to) (?:repeat|reproduce|share|be sharing)|sorry about that|i'?ll keep to|said_before|reply_in|<\/?reminder|under \d+ words|two short sentences|tool call|state block)\b/i;
+  /\b(she(?:'s| is) (?:asking|saying|telling)|the user|her (?:state block|latest message)|i (?:should|need to|must|can mention|will (?:reply|answer|call))|no tools? (?:is |are )?needed|reply in (?:hinglish|hindi|english|marathi|gujarati|punjabi|tamil|telugu)|my (?:earlier |own )?(?:notes|reasoning|instructions)|i (?:won'?t|will not|am not going to|'m not going to) (?:repeat|reproduce|share|be sharing)|sorry about that|i'?ll keep to|said_before|reply_in|<\/?reminder|under \d+ words|two short sentences|tool call|state block|price_batch|price_service|set_price|add_order|record_payment|update_order|make_poster|draft_message|find_tutorial|save_profile|target_profit)\b/i;
+
+const SUM_CUE = /कित|kitn|how much|how many|what if|percent|परसेंट|प्रतिशत|%|छूट|discount|எவ்வளவு|ఎంత|કેટલ|किती|ਕਿੰਨ/i;
+
+/** True when she asked for a figure and gave the numbers to work it out from. */
+export function asksForASum(text: string): boolean {
+  return SUM_CUE.test(text) && numbersIn(text).length >= 2;
+}
 
 /** True when the reply reads like notes to self rather than words for her. */
 export function looksLikeNotes(say: string): boolean {
@@ -450,6 +457,7 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
   let serverShow = false;
   let guardRewrites = 0;
   let lastStop: string | null = null;
+  let sumRetried = false;
 
   try {
     for (; modelCalls < MAX_MODEL_CALLS; ) {
@@ -470,6 +478,16 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
         if (text && res.stop_reason === 'end_turn' && languageRetries < 1 && modelCalls < MAX_MODEL_CALLS) {
           const notes = looksLikeNotes(text);
           // U+FFFD is a letter the model garbled; the sentence is said again rather than spoken broken.
+          // She asked for a figure and the model answered without working it out: send it back to do the sum.
+          if (!notes && !calls.length && !sumRetried && asksForASum(req.text)) {
+            sumRetried = true;
+            messages.push({ role: 'assistant', content: text });
+            messages.push({
+              role: 'user',
+              content: `She gave you the numbers and asked for a figure. Work it out now with calculate (or price_batch with target_profit when she wants a price that earns a set amount), then tell her the answer as a number in the first sentence. Do not ask her anything. ${replyTag}`,
+            });
+            continue;
+          }
           if (notes || text.includes('\uFFFD') || wrongScript(text, want.script)) {
             languageRetries++;
             messages.push({ role: 'assistant', content: text });
