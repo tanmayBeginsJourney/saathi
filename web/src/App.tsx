@@ -351,7 +351,11 @@ export function App() {
   useEffect(() => {
     const turns = thread.current?.querySelectorAll('.turn');
     const newest = turns?.length ? turns[turns.length - 1].lastElementChild : thread.current?.firstElementChild;
-    newest?.scrollIntoView({ block: 'nearest', behavior: calm || !turns?.length ? 'auto' : 'smooth' });
+    const box = thread.current;
+    if (!box || !newest) return;
+    // Scroll the thread itself; scrollIntoView would also drag clipped ancestors.
+    const top = turns?.length ? box.scrollHeight : 0;
+    box.scrollTo({ top, behavior: calm || !turns?.length ? 'auto' : 'smooth' });
   }, [st.turns, calm]);
 
   // Opening a sheet moves focus into it.

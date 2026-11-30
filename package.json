@@ -2,14 +2,18 @@
   "name": "saathi",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "dev": "concurrently -k -n api,web \"tsx watch server/index.ts\" \"vite\"",
+    "dev": "concurrently -k npm:dev:api npm:dev:web",
     "build": "vite build",
     "start": "tsx server/index.ts",
     "test": "vitest run",
     "eval": "tsx tests/evals.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "dev:api": "node --import tsx --watch server/index.ts",
+    "dev:web": "vite"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "latest",

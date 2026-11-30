@@ -77,7 +77,7 @@ svg { flex: none; }
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(0, 1fr) auto;
   height: 100dvh;
-  overflow: hidden;
+  overflow: clip;
   background: var(--ground);
   color: var(--jamun);
   font-family: var(--font);
@@ -786,6 +786,7 @@ svg { flex: none; }
   .dock { grid-column: 1; grid-row: 4; padding-left: 18px; padding-right: 18px; }
   .sheet { right: auto; width: 440px; }
   .book-btn { display: none; }            /* the book is already open beside the thread */
+  .home > .slip--today { display: none; } /* and the book already shows today */
 
   .stage > .book {
     display: flex;
