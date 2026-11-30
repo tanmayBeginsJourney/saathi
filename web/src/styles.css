@@ -816,6 +816,26 @@ button:disabled {
     0 0 0 6px var(--text);
 }
 
+/* A slow outward breath while the mic is open, so it is plain that Saathi is listening. */
+.mic-ring { position: relative; }
+.mic-ring[data-on='true']::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border: 2px solid var(--text);
+  border-radius: 999px;
+  opacity: 0;
+  animation: mic-breath 1.6s cubic-bezier(.23, 1, .32, 1) infinite;
+  pointer-events: none;
+}
+@keyframes mic-breath {
+  0% { transform: scale(1); opacity: .35; }
+  100% { transform: scale(1.28); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mic-ring[data-on='true']::after { animation: none; }
+}
+
 .mic {
   display: flex;
   align-items: center;

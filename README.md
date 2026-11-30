@@ -1,91 +1,143 @@
 # साथी Saathi
 
-Saathi is a business partner you talk to, for women in India who earn from a skill at home: pickles, tiffin, baking, tailoring, mehndi, parlour work. She says what she spent, who ordered and who paid. Saathi works out the price, writes the order, keeps the month's account, and makes a poster for WhatsApp.
+**A business partner she talks to.** Saathi is a voice-first assistant for women in India who earn from a skill at home: pickles, tiffin, baking, tailoring, mehndi, parlour work. She says what she spent, who ordered and who paid, in her own language. Saathi works out the price, writes the order, keeps the month's account, makes a poster for WhatsApp, and says the answer back.
 
-Built for the Scaler x Wispr Flow hackathon, small business track.
+**Try it: https://saathi-iota-ten.vercel.app**
+
+Built for *India Runs on Voice*, the Scaler x Wispr Flow hackathon (small business track).
+
+| Home | Listening | An order, written down | A poster to send |
+| --- | --- | --- | --- |
+| ![Home screen](docs/screens/home.png) | ![Listening](docs/screens/listening.png) | ![Order card](docs/screens/order.png) | ![Poster](docs/screens/poster.png) |
+
+## What it does
+
+| She says | Saathi does |
+| --- | --- |
+| "आम 400, तेल 180, मसाला 150, जार 470, 40 जार बने" | Works out cost per jar and a selling price |
+| "10 jars cost me 80, what do I charge to make 200?" | Answers ₹28, the exact price that earns it |
+| "शर्मा आंटी, 10 जार, शनिवार तक, 200 एडवांस" | Writes the order, the due date and the balance |
+| "शर्मा आंटी ने 250 दे दिए" | Records the payment against what she owed |
+| *attaches a photo* "इसका पोस्टर बनाओ" | Makes a poster with the price and a UPI code, with a clean product photo |
+| "शनिवार शाम 5 बजे, पूजा की दुल्हन मेहंदी" | Books the appointment, or refuses and says why if it clashes |
+| "who still owes me money?" | Lists balances and offers to draft the reminder |
+| "आज बहुत काम था" | Answers like a person, then mentions tomorrow's order |
+
+It understands and speaks Hindi, Hinglish, English, Marathi, Gujarati, Punjabi, Tamil and Telugu, and replies in the language and script of her last message.
+
+## Speaking to it
+
+- **Wispr Flow.** A hidden text field always has focus, so the Flow hotkey works anywhere on the page. Dictated words appear under Saathi's line with a "Wispr Flow" tag and send themselves after about a second; any key press stops that. A web page cannot detect or trigger Flow, so the mic is always available too.
+- **The mic.** Tap it, or hold the space bar. It records until she pauses for two seconds, and the server writes it down (`POST /api/listen`). This works in any browser and on phones. A soft tone, a short buzz on Android and a slow ring around the button show that it is listening.
+- **A photo, then words.** Tap the camera, pick a picture, then say what to do with it. The model sees the photo that turn, so it can name the product or read a written order.
+- **Replies are spoken** in an ElevenLabs voice. Text is made speakable first, so "₹1,200" is read as "1200 रुपये".
+
+## How it stays correct
+
+The model decides what to do; code does the sums.
+
+- **Fourteen tools** (`server/tools.ts`) hold all pricing, dates, orders, payments and ledger logic as pure functions. The model never adds, multiplies or resolves "Saturday" itself. A `calculate` tool covers every other what-if.
+- **A number guard** (`server/agent.ts`) checks each reply. A rupee figure that did not come from a tool result, her shop's state or her own words sends the reply back to be rewritten.
+- **A sum check.** If she gave numbers and asked for a figure and the model answers without working it out, it is sent back once to do the sum.
+- **No claimed saves.** The prompt forbids saying something is noted unless a tool saved it that turn. Clashing appointments and overpayments are refused by the tool, not the model.
+- **Undo.** Every turn that writes keeps the previous state, restored by one tap or by saying it was wrong.
 
 ## Run it
 
-Docker, no setup:
+Docker, no setup and no keys:
 
 ```
 docker compose up --build
 ```
 
-Open http://localhost:8080. It starts without any key or `.env` file, in demo mode (see "What is real").
+Open http://localhost:8080. Without keys Saathi runs in **demo mode**: a rule parser that understands the example phrases in Hindi and English, with no model, voice or generated images.
 
-For open conversation in any of the seven languages, give it an Anthropic key:
+For the full product, copy `.env.example` to `.env` and set what you have:
 
-```
-cp .env.example .env      # then set ANTHROPIC_API_KEY
-docker compose up --build
-```
+| Variable | Gives you | Without it |
+| --- | --- | --- |
+| `ANTHROPIC_API_KEY` | Open conversation in eight languages, photo understanding (Claude Haiku 5.5) | Demo mode |
+| `ELEVENLABS_API_KEY` | Saathi's voice, and a mic that works in every browser | Browser speech synthesis and recognition |
+| `OPENROUTER_API_KEY` or `GEMINI_API_KEY` | A generated or cleaned-up product photo on posters | Her own photo, or a brand texture panel |
+
+Optional overrides (`SAATHI_MODEL`, `SAATHI_EFFORT`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_MODEL`, `ELEVENLABS_STT_MODEL`, `SAATHI_IMAGE_MODEL`) are documented in `.env.example`.
 
 Without Docker (Node 22 or newer):
 
 ```
 npm install
-npm run dev               # http://localhost:5173
+npm run dev        # web on http://localhost:5173, API on 8080
 ```
 
 ## Try this
 
-Tap "सुनीता की दुकान देखें" to load a filled shop, then say or type:
+Open the panel (top right), go to settings, load Sunita's shop, then say or type:
 
-| Say | Saathi does |
-| --- | --- |
-| आम 400, तेल 180, मसाला 150, जार 470, 40 जार बने, 4 घंटे लगे | Works out cost per jar and a selling price |
-| दाम बढ़ाओ | Raises the price one step |
-| पोस्टर बनाओ | Makes a poster with the price and a UPI code |
-| शर्मा आंटी, 10 जार, शनिवार तक, 200 एडवांस | Writes the order and the balance |
-| शर्मा आंटी ने 250 दे दिए | Records the payment |
-| इस महीने का हिसाब | Shows money in, spent, saved and still owed |
+1. `आम 400, तेल 180, मसाला 150, जार 470, 40 जार बने, 4 घंटे लगे`
+2. `थोड़ा ज़्यादा रखो`
+3. `इसका पोस्टर बनाओ`
+4. `शर्मा आंटी, 10 जार, शनिवार तक, 200 एडवांस`
+5. `शर्मा आंटी ने 250 दे दिए`
+6. `who still owes me money?`
+7. `इस महीने का हिसाब`
 
-With a key, also try: "who still owes me money?", "गुप्ता जी को याद दिलाने का मैसेज बनाओ", "ब्लाउज़ के गले का नया डिज़ाइन दिखाओ", or switch the demo shop to Rita (mehndi and parlour) and say "शनिवार शाम 5 बजे, पूजा की दुल्हन मेहंदी, 500 एडवांस".
-
-## Speaking to it
-
-**Wispr Flow.** There is no visible text box, but a hidden one always has focus, so hold your Flow hotkey and speak. Your words appear under Saathi's line with a "Wispr Flow" tag and send themselves after about a second; press any key to stop and edit. A web page cannot detect or trigger Flow, so the mic button is always there as well. Flow detects Hindi on its own. For Marathi, Gujarati, Punjabi, Tamil or Telugu, choose the language in Flow first. Flow's Hinglish mode writes Hindi in Latin letters, and Saathi answers the same way.
-
-**Without Flow.** Tap the mic, or hold the space bar. With `ELEVENLABS_API_KEY` set, the mic records until you pause for two seconds and the server writes it down (`POST /api/listen`), which works in any browser and on phones. Without the key it falls back to the browser's own speech recognition (Chrome and Edge). A soft tone, and a short buzz on phones, mark the mic opening and closing.
-
-**With a photo.** Tap the camera, pick a picture, then say what to do with it ("make a poster of this", "write this order down"). The model sees the photo that turn.
-
-Saathi reads its replies aloud. With `ELEVENLABS_API_KEY` set, the voice comes from ElevenLabs through `POST /api/speak` (JSON `{ text, lang }` in, `audio/mpeg` out, streamed; the text is first made speakable, so "₹1,200" is said as "1200 रुपये"). Defaults: model `eleven_v4_turbo`, the low-latency model that covers all seven languages, and the voice Muskaan, a warm Hindi voice from the ElevenLabs library; change them with `ELEVENLABS_MODEL` and `ELEVENLABS_VOICE_ID`. Without the key the route answers 204 and the browser's own voice is used. The switch in the panel's settings turns speech off.
-
-Languages: Hindi, Hinglish, English, Marathi, Gujarati, Punjabi, Tamil, Telugu.
+Then load Rita's parlour and try `शुक्रवार दोपहर 2 बजे नेहा की दुल्हन मेहंदी लिख लो`. It clashes with an existing booking, and Saathi says so.
 
 ## What is real
 
 | Part | Status |
 | --- | --- |
-| Pricing, orders, payments, appointments, ledger | Real. Pure functions with tests. Stored in your browser only. |
-| Conversation with a key | Claude calls tools; it never does the arithmetic. She can also just talk: small talk, a tired remark or a general question gets a real answer. A check sends back any reply with a number about her shop that did not come from a tool, her records or her own words, to be said again without it. |
-| Conversation without a key | A rule parser that understands the example phrases above, in Hindi and English, and answers in the app's language (all seven), with a few wordings per line so it does not repeat itself. |
-| Voice | ElevenLabs when `ELEVENLABS_API_KEY` is set; otherwise the browser's speech synthesis. |
-| Demo shops | Sunita's and Rita's shops load in the app's language: names, items and units are in that script, amounts are the same. |
-| Poster | Drawn in the browser. Shared through the system share sheet, or downloaded. |
-| Poster photo | With `OPENROUTER_API_KEY` or `GEMINI_API_KEY` set, `POST /api/poster-image` asks an image model (`SAATHI_IMAGE_MODEL`) for a clean product photo, from her own photo when she attached one. Without a key it answers 204 and the poster has no photo. |
-| Photos | She can attach a photo and then speak ("इसका पोस्टर बनाओ", "ये ऑर्डर लिख लो"). With an Anthropic key Claude sees the photo; without one it is ignored. |
-| WhatsApp | Opens WhatsApp with the message ready. Saathi does not send anything itself. |
-| UPI IDs in the demo shops | Made up. Set your own in the menu. |
+| Pricing, orders, payments, appointments, ledger | Real. Pure functions with unit tests. Stored only in the browser (`localStorage`). |
+| Conversation | Claude Haiku 5.5 calling tools, with the guards above. Without a key, a rule parser for the example phrases. |
+| Voice in and out | ElevenLabs speech-to-text and text-to-speech when the key is set; the browser's own otherwise. |
+| Poster | Drawn in the browser on a canvas. The photo area uses her photo, a cleaned version of it, or a generated one. |
+| WhatsApp | Opens WhatsApp with the poster or message ready. Saathi never sends anything by itself. |
+| UPI IDs in the demo shops | Made up. Set a real one in settings. |
+| Accounts, login, sync | None. One browser, one shop. |
 
 ## How it works
 
-One Node service. The browser holds the shop's state and sends it with each message; the server runs the model and tools on it and streams back what it did, one event per line; nothing is stored on the server.
+One stateless Node service. The browser keeps the shop's state and sends it with every message; the server runs the model and tools on it and streams back what happened, one JSON event per line.
+
+```mermaid
+flowchart LR
+  A[Voice: Wispr Flow or mic] --> B[Browser: state in localStorage]
+  P[Photo] --> B
+  B -- "POST /api/turn (text, photo, state)" --> C[Agent loop: Claude Haiku 5.5]
+  C -- tool call --> D[Tools: pricing, orders, ledger, calculate]
+  D -- result --> C
+  C --> G[Guards: numbers, script, sums]
+  G -- "events: doing, card, say, chips, state" --> B
+  B -- "/api/speak" --> V[ElevenLabs voice]
+  B -- "/api/poster-image" --> I[Image model]
+```
 
 ```
-shared/    types (the contract), pricing, dates, selectors, text, demo shops
-server/    app.ts (routes), agent.ts (Claude tool loop), tools.ts, brain.ts (no-key parser), prompt.ts, speak.ts (voice), listen.ts (speech to text), image.ts (poster photo)
-web/src/   App, store, voice (Flow, mic, speech), Wave, History (past work and settings), poster, cards
-api/       entry points for Vercel
-tests/     unit tests, and evals.ts for the real model
+shared/    types.ts (the contract), pricing, dates, selectors, seed shops, text in seven languages
+server/    app.ts (routes), agent.ts (model loop and guards), tools.ts, prompt.ts,
+           brain.ts (no-key parser), speak.ts, listen.ts, image.ts
+web/src/   App, store, voice (Flow, mic, playback), Wave, History, cards, poster
+api/       Vercel entry points for the same Hono app
+tests/     unit tests and evals.ts
+docs/      ARCHITECTURE.md, screenshots
 ```
+
+The turn lifecycle, every tool and the design decisions are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). A short map for anyone reviewing the code is in [AGENTS.md](AGENTS.md).
 
 ## Tests
 
 ```
-npm test          # pricing, tools, selectors, parser, number guard, speakable text, demo shops
-npm run eval      # needs a key: runs spoken sentences in eight languages through the real model
-npm run eval -- chat   # only the conversation lines: small talk, off-topic, tired, thanks
+npm test          # 116 unit tests: pricing, tools, selectors, parser, guard, speech text, calculator
+npm run eval      # needs ANTHROPIC_API_KEY: 60 spoken sentences through the real model
+npm run typecheck
 ```
+
+The eval checks which tool was called and with what arguments, the reply's script and length, and latency, across eight languages. Last full run: 59 of 60 passing, median turn 1.8 seconds, longest 3.6. The model is not deterministic, so runs vary by a line or two.
+
+## Known limits
+
+- The model occasionally skips a tool call. The server guards catch the common cases, not all of them.
+- Reading real handwriting from a photo is untested beyond a rendered note.
+- iPhones do not let web pages vibrate, so the mic's buzz is Android only.
+- A page cannot tell Wispr Flow from a large paste; both show the Flow tag.
+- State lives in one browser. Clearing site data clears the shop.

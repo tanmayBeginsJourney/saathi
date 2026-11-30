@@ -207,6 +207,9 @@ function unitItem(state: State, word: string | undefined) {
   return findItem(state, word) ?? findItem(state, singular(norm(word))) ?? findItem(state, UNIT_ALIAS[norm(word)]);
 }
 
+// "I have 10 jars", "mere paas 12 dabbe hain": a count she holds, not a cost.
+const HAVE = set('have has got hain hai हैं है पास');
+
 function parseCost(text: string, state: State, over: { units?: number; unit?: string; hours?: number }, lang: Ctx['lang']): Plan | null {
   const els = elements(tokenize(text));
   const lines: { label: string; amount: number; packing?: boolean }[] = [];
@@ -232,8 +235,9 @@ function parseCost(text: string, state: State, over: { units?: number; unit?: st
     const madeAfter = unitWord && isWord(nx2) && MADE.has(nx2.w);
     const madeBefore = unitWord && isWord(prev) && MADE.has(prev.w);
     const madeAlone = isWord(nx) && MADE.has(nx.w);
+    const held = unitWord && ((isWord(prev) && HAVE.has(prev.w)) || (isWord(nx2) && HAVE.has(nx2.w) && !(isWord(prev) && !STOP.has(prev.w) && !HAVE.has(prev.w))));
     const packLabelBefore = isWord(prev) && !STOP.has(prev.w) && !MADE.has(prev.w);
-    if (madeAfter || madeBefore || madeAlone || (unitWord && segHasMade(e.seg) && !packLabelBefore)) {
+    if (held || madeAfter || madeBefore || madeAlone || (unitWord && segHasMade(e.seg) && !packLabelBefore)) {
       units = units ?? e.num;
       if (unitWord) unit = unit ?? unitWord.raw;
       continue;

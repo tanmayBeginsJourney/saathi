@@ -946,7 +946,7 @@ const calculate = def({
     expression: z.string().describe('For example "(80 + 200) / 10" or "45 * 25 - 1200"'),
     meaning: z.string().describe('What the answer is, in a few plain English words, e.g. "price per jar to keep 200"'),
   }),
-  run(state, input, ctx) {
+  run(state, input) {
     const value = evaluate(input.expression);
     if (value === null) return { state, result: { error: 'That expression could not be worked out. Use only numbers, + - * / and brackets.' } };
     return { state, result: { expression: input.expression, value, meaning: input.meaning } };

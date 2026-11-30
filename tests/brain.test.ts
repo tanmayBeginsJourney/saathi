@@ -230,3 +230,14 @@ describe('the rest of the parser', () => {
     expect(t.events.some((e) => e.type === 'card')).toBe(false);
   });
 });
+
+describe('a count she holds', () => {
+  it('reads "I have 10 jars" as the pieces, not a cost', async () => {
+    const { plan } = await import('../server/brain.js');
+    const seedState = { profile: { name: 'A', town: 'B', work: 'pickle', kind: 'goods' as const }, items: [], orders: [], ledger: [], nextOrderId: 1 };
+    const p = plan({ text: 'I have 10 jars, it cost me 80 rupees total, 2 hours', via: 'typed', history: [], state: seedState, lang: 'en', today: '2026-11-30', now: '10:00' } as never) as { kind: string; input?: { units?: number; lines?: { amount: number }[] } };
+    expect(p.kind).toBe('tool');
+    expect(p.input?.units).toBe(10);
+    expect(p.input?.lines?.map((l) => l.amount)).toEqual([80]);
+  });
+});

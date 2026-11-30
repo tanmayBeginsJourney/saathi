@@ -5,3 +5,4 @@ web/dist
 .env*
 !.env.example
 *.zip
+saathi-master-prompt.md

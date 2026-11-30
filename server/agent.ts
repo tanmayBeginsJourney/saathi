@@ -584,6 +584,13 @@ export async function runTurn(req: TurnRequest, emit: Emit, opts: { model?: stri
   } else {
     if (!say) say = fallback();
     else {
+      // In plain conversation, with no tool called, a number that is not written as money is
+      // general knowledge (a year, a quantity in a recipe) and is hers to hear. Money is always checked.
+      if (!calls.length) {
+        const money = new Set(moneyNumbers(say));
+        const free = unknownNumbers(say, facts).filter((n) => !money.has(n));
+        if (free.length) facts.push(free.join(' '));
+      }
       let missing = unknownNumbers(say, facts);
       // A number that is in no tool result, not in her shop and not in her words: hand the reply
       // back once to be said again without it, in the same voice, rather than swapping in a canned line.
