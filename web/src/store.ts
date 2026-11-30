@@ -338,6 +338,11 @@ export function wantArt(card: CardOf<'poster'>): void {
   if (S.art[key]) return;
   set({ art: { ...S.art, [key]: 'wait' } });
   const settle = (value: Art) => set({ art: { ...S.art, [key]: value } });
+  // A failed call is not remembered, so opening the poster again tries once more.
+  const forget = () => {
+    const { [key]: _gone, ...rest } = S.art;
+    set({ art: rest });
+  };
   void (async () => {
     try {
       const mine = S.photo;
@@ -349,13 +354,14 @@ export function wantArt(card: CardOf<'poster'>): void {
         body: JSON.stringify(req),
         signal: AbortSignal.timeout(60000),
       });
-      if (res.status !== 200) return settle('none');
+      if (res.status === 204) return settle('none'); // no image key on this server
+      if (res.status !== 200) return forget();
       const body = (await res.json()) as { mime?: string; data?: string };
       if (!body.data) return settle('none');
       const made = await (await fetch(`data:${body.mime || 'image/png'};base64,${body.data}`)).blob();
       settle(made.size > 0 ? made : 'none');
     } catch {
-      settle('none');
+      forget();
     }
   })();
 }
@@ -427,6 +433,8 @@ export async function send(raw: string, via: Via): Promise<boolean> {
           break;
         case 'card': {
           // The newest card takes the screen. Posters are also kept for the history panel.
+          // Setting up the shop has nothing to show yet; an empty today card would only be noise.
+          if (ev.tool === 'save_profile' && ev.card.kind === 'today' && !ev.card.due.length && !ev.card.upcoming.length) break;
           cards++;
           tools.push(ev.tool);
           const key = ++seq;
