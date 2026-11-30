@@ -345,6 +345,86 @@ function speakLocal(text: string, lang: Lang, on?: SpeakOn): boolean {
   }
 }
 
+// One audio element for every reply. Phones only let a page play sound from an element that was
+// started inside a tap, so it is started once, silently, on her first touch and reused after that.
+const SILENCE =
+  'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+let voiceEl: HTMLAudioElement | null = null;
+let unlocked = false;
+let cueCtx: AudioContext | null = null;
+
+function voiceElement(): HTMLAudioElement {
+  if (!voiceEl) {
+    voiceEl = new Audio();
+    voiceEl.preload = 'auto';
+    voiceEl.setAttribute('playsinline', '');
+  }
+  return voiceEl;
+}
+
+/** Call inside a tap or key press: makes later replies allowed to play, on phones too. */
+export function unlockAudio(): void {
+  try {
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (Ctx && !cueCtx) cueCtx = new Ctx();
+    void cueCtx?.resume().catch(() => undefined);
+  } catch {
+    /* no web audio */
+  }
+  if (unlocked || player) return;
+  try {
+    const el = voiceElement();
+    el.src = SILENCE;
+    el.muted = true;
+    const p = el.play();
+    void p
+      ?.then(() => {
+        el.pause();
+        el.muted = false;
+        unlocked = true;
+      })
+      .catch(() => {
+        el.muted = false;
+      });
+  } catch {
+    /* stays locked until the next tap */
+  }
+}
+
+if (typeof window !== 'undefined') {
+  for (const type of ['pointerdown', 'touchend', 'keydown'] as const) {
+    window.addEventListener(type, unlockAudio, { capture: true, passive: true });
+  }
+}
+
+/** A soft sound and, on phones, a short buzz, so she knows the mic opened or closed. */
+export function cue(kind: 'start' | 'stop'): void {
+  try {
+    navigator.vibrate?.(kind === 'start' ? 12 : [8, 40, 8]);
+  } catch {
+    /* no vibration here */
+  }
+  try {
+    const ctx = cueCtx;
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    // Up for "listening", down for "done".
+    osc.frequency.setValueAtTime(kind === 'start' ? 520 : 660, now);
+    osc.frequency.exponentialRampToValueAtTime(kind === 'start' ? 780 : 440, now + 0.11);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.06, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  } catch {
+    /* silent is fine */
+  }
+}
+
 let player: HTMLAudioElement | null = null;
 let playerUrl: string | null = null;
 let asking: AbortController | null = null;
@@ -389,7 +469,9 @@ export async function speak(text: string, lang: Lang, on?: SpeakOn): Promise<voi
   if (blob && blob.size > 0) {
     try {
       playerUrl = URL.createObjectURL(blob);
-      const audio = new Audio(playerUrl);
+      const audio = voiceElement();
+      audio.muted = false;
+      audio.src = playerUrl;
       player = audio;
       const done = () => {
         if (player !== audio) return;

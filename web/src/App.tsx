@@ -23,7 +23,7 @@ import {
   wantArt,
   type Via,
 } from './store';
-import { canListen, hasEars, listen, openMeter, type Listener, type Meter } from './voice';
+import { canListen, cue, hasEars, listen, openMeter, type Listener, type Meter } from './voice';
 import { Defs, Wave, type WaveMode } from './Wave';
 
 const COUNT_MS = 1200; // dictation countdown before sending
@@ -259,6 +259,7 @@ export function App() {
         micLevel.current = v;
       },
       onThinking: () => {
+        cue('stop');
         micLevel.current = 0;
       },
       onDone: (t) => {
@@ -283,6 +284,7 @@ export function App() {
       return;
     }
     listener.current = l;
+    cue('start');
     setLive({ kind: 'listen', text: '' });
     // A second microphone stream measures loudness for the wave. On phones the recogniser needs the
     // microphone to itself, so the wave moves on its own there.

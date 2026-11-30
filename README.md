@@ -45,11 +45,13 @@ With a key, also try: "who still owes me money?", "गुप्ता जी क
 
 ## Speaking to it
 
-**Wispr Flow.** The message box keeps focus, so hold your Flow hotkey and speak. The text lands in the box and sends itself after about a second; press any key to stop it and edit. Flow detects Hindi on its own. For Marathi, Gujarati, Punjabi, Tamil or Telugu, choose the language in Flow first. Flow's Hinglish mode writes Hindi in Latin letters, and Saathi answers the same way.
+**Wispr Flow.** There is no visible text box, but a hidden one always has focus, so hold your Flow hotkey and speak. Your words appear under Saathi's line with a "Wispr Flow" tag and send themselves after about a second; press any key to stop and edit. A web page cannot detect or trigger Flow, so the mic button is always there as well. Flow detects Hindi on its own. For Marathi, Gujarati, Punjabi, Tamil or Telugu, choose the language in Flow first. Flow's Hinglish mode writes Hindi in Latin letters, and Saathi answers the same way.
 
-**Without Flow.** Tap the mic, or hold the space bar while the box is empty. This uses the browser's speech recognition and works in Chrome and Edge.
+**Without Flow.** Tap the mic, or hold the space bar. With `ELEVENLABS_API_KEY` set, the mic records until you pause for two seconds and the server writes it down (`POST /api/listen`), which works in any browser and on phones. Without the key it falls back to the browser's own speech recognition (Chrome and Edge). A soft tone, and a short buzz on phones, mark the mic opening and closing.
 
-Saathi reads its replies aloud. With `ELEVENLABS_API_KEY` set, the voice comes from ElevenLabs through `POST /api/speak` (JSON `{ text, lang }` in, `audio/mpeg` out, streamed; the text is first made speakable, so "₹1,200" is said as "1200 रुपये"). Defaults: model `eleven_v4_turbo`, the low-latency model that covers all seven languages, and the voice Muskaan, a warm Hindi voice from the ElevenLabs library; change them with `ELEVENLABS_MODEL` and `ELEVENLABS_VOICE_ID`. Without the key the route answers 204 and the browser's own voice is used. The speaker button in the top bar turns speech off.
+**With a photo.** Tap the camera, pick a picture, then say what to do with it ("make a poster of this", "write this order down"). The model sees the photo that turn.
+
+Saathi reads its replies aloud. With `ELEVENLABS_API_KEY` set, the voice comes from ElevenLabs through `POST /api/speak` (JSON `{ text, lang }` in, `audio/mpeg` out, streamed; the text is first made speakable, so "₹1,200" is said as "1200 रुपये"). Defaults: model `eleven_v4_turbo`, the low-latency model that covers all seven languages, and the voice Muskaan, a warm Hindi voice from the ElevenLabs library; change them with `ELEVENLABS_MODEL` and `ELEVENLABS_VOICE_ID`. Without the key the route answers 204 and the browser's own voice is used. The switch in the panel's settings turns speech off.
 
 Languages: Hindi, Hinglish, English, Marathi, Gujarati, Punjabi, Tamil, Telugu.
 
@@ -74,8 +76,8 @@ One Node service. The browser holds the shop's state and sends it with each mess
 
 ```
 shared/    types (the contract), pricing, dates, selectors, text, demo shops
-server/    app.ts (routes), agent.ts (Claude tool loop), tools.ts, brain.ts (no-key parser), prompt.ts, speak.ts (voice), image.ts (poster photo)
-web/src/   App, store, voice (Flow, mic, speech), kolam (the mark), poster, cards/
+server/    app.ts (routes), agent.ts (Claude tool loop), tools.ts, brain.ts (no-key parser), prompt.ts, speak.ts (voice), listen.ts (speech to text), image.ts (poster photo)
+web/src/   App, store, voice (Flow, mic, speech), Wave, History (past work and settings), poster, cards
 api/       entry points for Vercel
 tests/     unit tests, and evals.ts for the real model
 ```
